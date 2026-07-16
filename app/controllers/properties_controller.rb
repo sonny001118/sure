@@ -1,41 +1,106 @@
 class PropertiesController < ApplicationController
-  before_action :set_account, only: :update
+  include AccountableResource, StreamExtensions
+
+  before_action :set_property, only: [ :balances, :address, :update_balances, :update_address ]
+
+  def new
+    @account = Current.family.accounts.build(accountable: Property.new)
+  end
 
   def create
-    account = Current.family
-                     .accounts
-                     .create_with_optional_start_balance! \
-                       attributes: account_params.except(:start_date, :start_balance),
-                       start_date: account_params[:start_date],
-                       start_balance: account_params[:start_balance]
+    @account = Current.family.accounts.create!(
+      property_params.merge(currency: Current.family.currency, balance: 0, status: "draft")
+    )
 
-    account.sync_later
-    redirect_to account, notice: t(".success")
+    redirect_to balances_property_path(@account)
   end
 
   def update
-    @account.update!(account_params)
-    @account.sync_later
-    redirect_to @account, notice: t(".success")
+    if @account.update(property_params)
+      @success_message = "Property details updated successfully."
+
+      if @account.active?
+        render :edit
+      else
+        redirect_to balances_property_path(@account)
+      end
+    else
+      @error_message = "Unable to update property details."
+      render :edit, status: :unprocessable_entity
+    end
+  end
+
+  def edit
+  end
+
+  def balances
+  end
+
+  def update_balances
+    result = @account.set_current_balance(balance_params[:balance].to_d)
+
+    if result.success?
+      @success_message = "Balance updated successfully."
+
+      if @account.active?
+        render :balances
+      else
+        redirect_to address_property_path(@account)
+      end
+    else
+      @error_message = result.error_message
+      render :balances, status: :unprocessable_entity
+    end
+  end
+
+  def address
+    @property = @account.property
+    @property.address ||= Address.new
+  end
+
+  def update_address
+    if @account.property.update(address_params)
+      if @account.draft?
+        @account.activate!
+
+        respond_to do |format|
+          format.html { redirect_to account_path(@account) }
+          format.turbo_stream { stream_redirect_to account_path(@account) }
+        end
+      else
+        @success_message = "Address updated successfully."
+        render :address
+      end
+    else
+      @error_message = "Unable to update address. Please check the required fields."
+      render :address, status: :unprocessable_entity
+    end
   end
 
   private
-
-    def set_account
-      @account = Current.family.accounts.find(params[:id])
+    def balance_params
+      params.require(:account).permit(:balance, :currency)
     end
 
-    def account_params
+    def address_params
+      params.require(:property)
+            .permit(address_attributes: [ :line1, :line2, :locality, :region, :country, :postal_code ])
+    end
+
+    def property_params
       params.require(:account)
-        .permit(
-          :name, :balance, :start_date, :start_balance, :currency, :accountable_type,
-          accountable_attributes: [
-            :id,
-            :year_built,
-            :area_unit,
-            :area_value,
-            address_attributes: [ :line1, :line2, :locality, :region, :country, :postal_code ]
-          ]
-        )
+            .permit(
+              :name,
+              :accountable_type,
+              :institution_name,
+              :institution_domain,
+              :notes,
+              accountable_attributes: [ :id, :subtype, :year_built, :area_unit, :area_value ]
+            )
+    end
+
+    def set_property
+      @account = Current.family.accounts.find(params[:id])
+      @property = @account.property
     end
 end

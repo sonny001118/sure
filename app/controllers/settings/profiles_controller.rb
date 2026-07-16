@@ -1,39 +1,45 @@
-class Settings::ProfilesController < SettingsController
+class Settings::ProfilesController < ApplicationController
+  layout :layout_for_settings_profile
+
   def show
-  end
-
-  def update
-    user_params_with_family = user_params
-
-    if params[:user][:delete_profile_image] == "true"
-      Current.user.profile_image.purge
-    end
-
-    if Current.family && user_params_with_family[:family_attributes]
-      family_attributes = user_params_with_family[:family_attributes].merge({ id: Current.family.id })
-      user_params_with_family[:family_attributes] = family_attributes
-    end
-
-    if Current.user.update(user_params_with_family)
-      redirect_to settings_profile_path, notice: t(".success")
-    else
-      redirect_to settings_profile_path, alert: Current.user.errors.full_messages.to_sentence
-    end
+    @user = Current.user
+    @users = Current.family.users.order(:created_at)
+    @pending_invitations = Current.family.invitations.pending
+    @breadcrumbs = [
+      [ "Home", root_path ],
+      [ "Profile Info", nil ]
+    ]
   end
 
   def destroy
-    if Current.user.deactivate
-      logout
-      redirect_to root_path, notice: t(".success")
-    else
-      redirect_to settings_profile_path, alert: Current.user.errors.full_messages.to_sentence
+    unless Current.user.admin?
+      flash[:alert] = t("settings.profiles.destroy.not_authorized")
+      redirect_to settings_profile_path
+      return
     end
+
+    @user = Current.family.users.find(params[:user_id])
+
+    if @user == Current.user
+      flash[:alert] = t("settings.profiles.destroy.cannot_remove_self")
+      redirect_to settings_profile_path
+      return
+    end
+
+    if @user.destroy
+      # Also destroy the invitation associated with this user for this family
+      Current.family.invitations.find_by(email: @user.email)&.destroy
+      flash[:notice] = "Member removed successfully."
+    else
+      flash[:alert] = "Failed to remove member."
+    end
+
+    redirect_to settings_profile_path
   end
 
   private
 
-    def user_params
-      params.require(:user).permit(:first_name, :last_name, :profile_image,
-                                   family_attributes: [ :name, :id ])
+    def layout_for_settings_profile
+      Current.user&.ui_layout_intro? ? "application" : "settings"
     end
 end

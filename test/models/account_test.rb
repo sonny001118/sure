@@ -1,100 +1,196 @@
 require "test_helper"
 
 class AccountTest < ActiveSupport::TestCase
-  include ActiveJob::TestHelper
+  include SyncableInterfaceTest, EntriesTestHelper, ActiveJob::TestHelper
 
   setup do
-    @account = accounts(:depository)
+    @account = @syncable = accounts(:depository)
     @family = families(:dylan_family)
   end
 
-  test "can sync later" do
-    assert_enqueued_with(job: AccountSyncJob, args: [ @account, start_date: Date.current ]) do
-      @account.sync_later start_date: Date.current
+  test "can destroy" do
+    assert_difference "Account.count", -1 do
+      @account.destroy
     end
   end
 
-  test "can sync" do
-    start_date = 10.days.ago.to_date
+  test "create_and_sync calls sync_later by default" do
+    Account.any_instance.expects(:sync_later).once
 
-    mock_sync = mock("Account::Sync")
-    mock_sync.expects(:run).once
+    account = Account.create_and_sync({
+      family: @family,
+      name: "Test Account",
+      balance: 100,
+      currency: "USD",
+      accountable_type: "Depository",
+      accountable_attributes: {}
+    })
 
-    Account::Sync.expects(:for).with(@account, start_date: start_date).returns(mock_sync).once
-
-    @account.sync start_date: start_date
+    assert account.persisted?
+    assert_equal "USD", account.currency
+    assert_equal 100, account.balance
   end
 
-  test "needs sync if account has not synced today" do
-    assert @account.needs_sync?
+  test "create_and_sync skips sync_later when skip_initial_sync is true" do
+    Account.any_instance.expects(:sync_later).never
+
+    account = Account.create_and_sync(
+      {
+        family: @family,
+        name: "Linked Account",
+        balance: 500,
+        currency: "EUR",
+        accountable_type: "Depository",
+        accountable_attributes: {}
+      },
+      skip_initial_sync: true
+    )
+
+    assert account.persisted?
+    assert_equal "EUR", account.currency
+    assert_equal 500, account.balance
   end
 
-  test "groups accounts by type" do
-    result = @family.accounts.by_group(period: Period.all)
-    assets = result[:assets]
-    liabilities = result[:liabilities]
+  test "create_and_sync creates opening anchor with correct currency" do
+    Account.any_instance.stubs(:sync_later)
 
-    assert_equal @family.assets, assets.sum
-    assert_equal @family.liabilities, liabilities.sum
+    account = Account.create_and_sync(
+      {
+        family: @family,
+        name: "Test Account",
+        balance: 1000,
+        currency: "GBP",
+        accountable_type: "Depository",
+        accountable_attributes: {}
+      },
+      skip_initial_sync: true
+    )
 
-    depositories = assets.children.find { |group| group.name == "Depository" }
-    properties = assets.children.find { |group| group.name == "Property" }
-    vehicles = assets.children.find { |group| group.name == "Vehicle" }
-    investments = assets.children.find { |group| group.name == "Investment" }
-    other_assets = assets.children.find { |group| group.name == "OtherAsset" }
-
-    credits = liabilities.children.find { |group| group.name == "CreditCard" }
-    loans = liabilities.children.find { |group| group.name == "Loan" }
-    other_liabilities = liabilities.children.find { |group| group.name == "OtherLiability" }
-
-    assert_equal 1, depositories.children.count
-    assert_equal 1, properties.children.count
-    assert_equal 1, vehicles.children.count
-    assert_equal 1, investments.children.count
-    assert_equal 1, other_assets.children.count
-
-    assert_equal 1, credits.children.count
-    assert_equal 1, loans.children.count
-    assert_equal 1, other_liabilities.children.count
+    opening_anchor = account.valuations.opening_anchor.first
+    assert_not_nil opening_anchor
+    assert_equal "GBP", opening_anchor.entry.currency
+    assert_equal 1000, opening_anchor.entry.amount
   end
 
-  test "generates balance series" do
-    assert_equal 2, @account.series.values.count
+  test "create_and_sync uses provided opening balance date" do
+    Account.any_instance.stubs(:sync_later)
+    opening_date = Time.zone.today
+
+    account = Account.create_and_sync(
+      {
+        family: @family,
+        name: "Test Account",
+        balance: 1000,
+        currency: "USD",
+        accountable_type: "Depository",
+        accountable_attributes: {}
+      },
+      skip_initial_sync: true,
+      opening_balance_date: opening_date
+    )
+
+    opening_anchor = account.valuations.opening_anchor.first
+    assert_equal opening_date, opening_anchor.entry.date
   end
 
-  test "generates balance series with single value if no balances" do
-    @account.balances.delete_all
-    assert_equal 1, @account.series.values.count
+  test "gets short/long subtype label" do
+    investment = Investment.new(subtype: "hsa")
+    account = @family.accounts.create!(
+      name: "Test Investment",
+      balance: 1000,
+      currency: "USD",
+      accountable: investment
+    )
+
+    assert_equal "HSA", account.short_subtype_label
+    assert_equal "Health Savings Account", account.long_subtype_label
+
+    # Test with nil subtype
+    account.accountable.update!(subtype: nil)
+    assert_equal "Investments", account.short_subtype_label
+    assert_equal "Investments", account.long_subtype_label
   end
 
-  test "generates balance series in period" do
-    @account.balances.delete_all
-    @account.balances.create! date: 31.days.ago.to_date, balance: 5000, currency: "USD" # out of period range
-    @account.balances.create! date: 30.days.ago.to_date, balance: 5000, currency: "USD" # in range
+  # Tax treatment tests (TaxTreatable concern)
 
-    assert_equal 1, @account.series(period: Period.last_30_days).values.count
+  test "tax_treatment delegates to accountable for Investment" do
+    investment = Investment.new(subtype: "401k")
+    account = @family.accounts.create!(
+      name: "Test 401k",
+      balance: 1000,
+      currency: "USD",
+      accountable: investment
+    )
+
+    assert_equal :tax_deferred, account.tax_treatment
+    assert_equal I18n.t("accounts.tax_treatments.tax_deferred"), account.tax_treatment_label
   end
 
-  test "generates empty series if no balances and no exchange rate" do
-    with_env_overrides SYNTH_API_KEY: nil do
-      assert_equal 0, @account.series(currency: "NZD").values.count
+  test "tax_treatment delegates to accountable for Crypto" do
+    crypto = Crypto.new(tax_treatment: :taxable)
+    account = @family.accounts.create!(
+      name: "Test Crypto",
+      balance: 500,
+      currency: "USD",
+      accountable: crypto
+    )
+
+    assert_equal :taxable, account.tax_treatment
+    assert_equal I18n.t("accounts.tax_treatments.taxable"), account.tax_treatment_label
+  end
+
+  test "tax_treatment returns nil for non-investment accounts" do
+    # Depository accounts don't have tax_treatment
+    assert_nil @account.tax_treatment
+    assert_nil @account.tax_treatment_label
+  end
+
+  test "tax_advantaged? returns true for tax-advantaged accounts" do
+    investment = Investment.new(subtype: "401k")
+    account = @family.accounts.create!(
+      name: "Test 401k",
+      balance: 1000,
+      currency: "USD",
+      accountable: investment
+    )
+
+    assert account.tax_advantaged?
+    assert_not account.taxable?
+  end
+
+  test "tax_advantaged? returns false for taxable accounts" do
+    investment = Investment.new(subtype: "brokerage")
+    account = @family.accounts.create!(
+      name: "Test Brokerage",
+      balance: 1000,
+      currency: "USD",
+      accountable: investment
+    )
+
+    assert_not account.tax_advantaged?
+    assert account.taxable?
+  end
+
+  test "taxable? returns true for accounts without tax_treatment" do
+    # Depository accounts
+    assert @account.taxable?
+    assert_not @account.tax_advantaged?
+  end
+
+  test "destroying account purges attached logo" do
+    @account.logo.attach(
+      io: StringIO.new("fake-logo-content"),
+      filename: "logo.png",
+      content_type: "image/png"
+    )
+
+    attachment_id = @account.logo.id
+    assert ActiveStorage::Attachment.exists?(attachment_id)
+
+    perform_enqueued_jobs do
+      @account.destroy!
     end
-  end
 
-  test "calculates shares owned of holding for date" do
-    account = accounts(:investment)
-    security = securities(:aapl)
-
-    assert_equal 10, account.holding_qty(security, date: Date.current)
-    assert_equal 10, account.holding_qty(security, date: 1.day.ago.to_date)
-    assert_equal 0, account.holding_qty(security, date: 2.days.ago.to_date)
-  end
-
-  test "can observe missing price" do
-    account = accounts(:investment)
-
-    assert_difference -> { account.issues.count } do
-      account.observe_missing_price(ticker: "AAPL", date: Date.current)
-    end
+    assert_not ActiveStorage::Attachment.exists?(attachment_id)
   end
 end

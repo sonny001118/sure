@@ -12,78 +12,41 @@ class TransfersTest < ApplicationSystemTestCase
     transfer_date = Date.current
 
     click_on "New transaction"
-
-    # Will navigate to different route in same modal
     click_on "Transfer"
     assert_text "New transfer"
 
-    fill_in "Description", with: "Transfer txn name"
-    select checking_name, from: "From"
-    select savings_name, from: "To"
-    fill_in "account_transfer[amount]", with: 500
+    # Select accounts using DS::Select
+    select_ds("From", checking_name)
+    select_ds("To", savings_name)
+
+    fill_in "transfer[amount]", with: 500
     fill_in "Date", with: transfer_date
 
     click_button "Create transfer"
 
-    within "#entry-group-" + transfer_date.to_s do
-      assert_text "Transfer from"
-    end
-  end
-
-  test "can match 2 transactions and create a transfer" do
-    transfer_date = Date.current
-    outflow = accounts(:depository).entries.create! \
-      name: "Outflow from checking account",
-      date: transfer_date,
-      amount: 100,
-      currency: "USD",
-      entryable: Account::Transaction.new
-
-    inflow = accounts(:credit_card).entries.create! \
-      name: "Inflow to cc account",
-      date: transfer_date,
-      amount: -100,
-      currency: "USD",
-      entryable: Account::Transaction.new
-
-    visit transactions_url
-
-    transaction_entry_checkbox(inflow).check
-    transaction_entry_checkbox(outflow).check
-
-    bulk_transfer_action_button.click
-
-    click_on "Mark as transfers"
-
-    within "#entry-group-" + transfer_date.to_s do
-      assert_text "Transfer from"
-    end
-  end
-
-  test "can mark a single transaction as a transfer" do
-    txn = @user.family.entries.account_transactions.reverse_chronological.first
-
-    within "#" + dom_id(txn) do
-      assert_text txn.account_transaction.category.name || "Uncategorized"
-    end
-
-    transaction_entry_checkbox(txn).check
-
-    bulk_transfer_action_button.click
-    click_on "Mark as transfers"
-
-    within "#" + dom_id(txn) do
-      assert_no_text "Uncategorized"
+    within "#entry-group-#{transfer_date}" do
+      assert_text "Payment to"
     end
   end
 
   private
 
-    def transaction_entry_checkbox(transaction_entry)
-      find("#" + dom_id(transaction_entry, "selection"))
-    end
+    def select_ds(label_text, option_text)
+      field_label = find("label", exact_text: label_text)
+      container = field_label.ancestor("div.relative")
 
-    def bulk_transfer_action_button
-      find("#bulk-transfer-btn")
+      # Click the button to open the dropdown
+      container.find("button").click
+
+      # If searchable, type in the search input
+      if container.has_selector?("input[type='search']", visible: true)
+        container.find("input[type='search']", visible: true).set(option_text)
+      end
+
+      # Wait for the listbox to appear inside the relative container
+      listbox = container.find("[role='listbox']", visible: true)
+
+      # Click the option inside the listbox
+      listbox.find("[role='option']", exact_text: option_text, visible: true).click
     end
 end

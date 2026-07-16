@@ -2,42 +2,80 @@ require "test_helper"
 
 class Settings::ProfilesControllerTest < ActionDispatch::IntegrationTest
   setup do
-    sign_in @user = users(:family_admin)
+    @admin = users(:family_admin)
+    @member = users(:family_member)
+    @intro_user = users(:intro_user)
   end
 
-  test "get" do
-    get settings_profile_url
+  test "should get show" do
+    sign_in @admin
+    get settings_profile_path
     assert_response :success
   end
 
-  test "member can deactivate their account" do
-    sign_in @member = users(:family_member)
-    delete settings_profile_url
+  test "intro user sees profile without settings navigation" do
+    sign_in @intro_user
+    get settings_profile_path
 
-    assert_redirected_to root_url
-
-    assert_not User.find(@member.id).active?
-    assert_enqueued_with(job: UserPurgeJob, args: [ @member ])
+    assert_response :success
+    assert_select "#mobile-settings-nav", count: 0
+    assert_select "h2", text: I18n.t("settings.profiles.show.household_title"), count: 0
+    assert_select "[data-action='app-layout#openMobileSidebar']", count: 0
+    assert_select "[data-action='app-layout#closeMobileSidebar']", count: 0
+    assert_select "[data-action='app-layout#toggleLeftSidebar']", count: 0
+    assert_select "[data-action='app-layout#toggleRightSidebar']", count: 0
   end
 
-  test "admin prevented from deactivating when other users are present" do
-    sign_in @admin = users(:family_admin)
-    delete settings_profile_url
+  test "admin can remove a family member" do
+    sign_in @admin
+    assert_difference("User.count", -1) do
+      delete settings_profile_path(user_id: @member)
+    end
 
-    assert_redirected_to settings_profile_url
-    assert_equal "Admin cannot delete account while other users are present. Please delete all members first.", flash[:alert]
-    assert_no_enqueued_jobs only: UserPurgeJob
-    assert User.find(@admin.id).active?
+    assert_redirected_to settings_profile_path
+    assert_equal "Member removed successfully.", flash[:notice]
+    assert_raises(ActiveRecord::RecordNotFound) { User.find(@member.id) }
   end
 
-  test "admin can deactivate their account when they are the last user in the family" do
-    sign_in @admin = users(:family_admin)
-    users(:family_member).destroy
+  test "admin cannot remove themselves" do
+    sign_in @admin
+    assert_no_difference("User.count") do
+      delete settings_profile_path(user_id: @admin)
+    end
 
-    delete settings_profile_url
+    assert_redirected_to settings_profile_path
+    assert_equal I18n.t("settings.profiles.destroy.cannot_remove_self"), flash[:alert]
+    assert User.find(@admin.id)
+  end
 
-    assert_redirected_to root_url
-    assert_not User.find(@admin.id).active?
-    assert_enqueued_with(job: UserPurgeJob, args: [ @admin ])
+  test "non-admin cannot remove members" do
+    sign_in @member
+    assert_no_difference("User.count") do
+      delete settings_profile_path(user_id: @admin)
+    end
+
+    assert_redirected_to settings_profile_path
+    assert_equal I18n.t("settings.profiles.destroy.not_authorized"), flash[:alert]
+    assert User.find(@admin.id)
+  end
+
+  test "admin removing a family member also destroys their invitation" do
+    # Create an invitation for the member
+    invitation = @admin.family.invitations.create!(
+      email: @member.email,
+      role: "member",
+      inviter: @admin
+    )
+
+    sign_in @admin
+
+    assert_difference [ "User.count", "Invitation.count" ], -1 do
+      delete settings_profile_path(user_id: @member)
+    end
+
+    assert_redirected_to settings_profile_path
+    assert_equal "Member removed successfully.", flash[:notice]
+    assert_raises(ActiveRecord::RecordNotFound) { User.find(@member.id) }
+    assert_raises(ActiveRecord::RecordNotFound) { Invitation.find(invitation.id) }
   end
 end

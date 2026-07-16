@@ -1,19 +1,23 @@
 ---
 en:
   layouts:
+    application:
+      nav:
+        assistant: Assistant
+        budgets: Budgets
+        home: Home
+        reports: Reports
+        transactions: Transactions
     auth:
-      or: or
-      privacy_policy: Privacy Policy
-      sign_in: sign in to your account
-      sign_up: create an account
-      terms_of_service: Terms of Service
-      your_account: Your account
-    issues:
-      action: How to fix this issue
-      description: Issue Description
-    sidebar:
-      accounts: Accounts
-      dashboard: Dashboard
-      new_account: New account
-      portfolio: Portfolio
-      transactions: Transactions
+      existing_account: Already have an account?
+      no_account: New to %{product_name}?
+      sign_in: Sign in
+      sign_up: Create account
+    shared:
+      footer:
+        privacy_policy: Privacy Policy
+        terms_of_service: Terms of Service
+    trial:
+      open_demo: Open demo
+      data_deleted_in_days: Data deleted in %{days} days
+      contribute: Contribute

@@ -5,6 +5,7 @@ other_asset:
   currency: USD
   accountable_type: OtherAsset
   accountable: one
+  status: active
 
 other_liability:
   family: dylan_family
@@ -13,6 +14,7 @@ other_liability:
   currency: USD
   accountable_type: OtherLiability
   accountable: one
+  status: active
 
 depository:
   family: dylan_family
@@ -21,7 +23,17 @@ depository:
   currency: USD
   accountable_type: Depository
   accountable: one
-  institution: chase
+  status: active
+
+connected:
+  family: dylan_family
+  name: Plaid Depository Account
+  balance: 5000
+  currency: USD
+  accountable_type: Depository
+  accountable: two
+  plaid_account: one
+  status: active
 
 credit_card:
   family: dylan_family
@@ -30,15 +42,17 @@ credit_card:
   currency: USD
   accountable_type: CreditCard
   accountable: one
-  institution: chase
+  status: active
 
 investment:
   family: dylan_family
   name: Robinhood Brokerage Account
   balance: 10000
+  cash_balance: 5000
   currency: USD
   accountable_type: Investment
   accountable: one
+  status: active
 
 loan:
   family: dylan_family
@@ -47,6 +61,7 @@ loan:
   currency: USD
   accountable_type: Loan
   accountable: one
+  status: active
 
 property:
   family: dylan_family
@@ -55,6 +70,7 @@ property:
   currency: USD
   accountable_type: Property
   accountable: one
+  status: active
 
 vehicle:
   family: dylan_family
@@ -63,3 +79,13 @@ vehicle:
   currency: USD
   accountable_type: Vehicle
   accountable: one
+  status: active
+
+crypto:
+  family: dylan_family
+  name: Bitcoin
+  balance: 10000
+  currency: USD
+  accountable_type: Crypto
+  accountable: one
+  status: active

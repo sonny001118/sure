@@ -1,16 +1,25 @@
 class ApplicationMailer < ActionMailer::Base
+  default from: email_address_with_name(
+    ENV.fetch("EMAIL_SENDER", "sender@sure.local"),
+    "#{Rails.configuration.x.brand_name} #{Rails.configuration.x.product_name}"
+  )
   layout "mailer"
 
-  after_action :set_self_host_settings, if: -> { Rails.configuration.app_mode.self_hosted? }
+  before_action :assign_branding
+
+  helper_method :product_name, :brand_name
 
   private
+    def assign_branding
+      @product_name = product_name
+      @brand_name = brand_name
+    end
 
-    def set_self_host_settings
-      mail.from = Setting.email_sender
-      mail.delivery_method.settings.merge!({ address: Setting.smtp_host,
-                                             port: Setting.smtp_port,
-                                             user_name: Setting.smtp_username,
-                                             password: Setting.smtp_password,
-                                             tls: ENV.fetch("SMTP_TLS_ENABLED", "true") == "true" })
+    def product_name
+      Rails.configuration.x.product_name
+    end
+
+    def brand_name
+      Rails.configuration.x.brand_name
     end
 end

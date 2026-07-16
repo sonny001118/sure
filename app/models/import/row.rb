@@ -1,10 +1,10 @@
 class Import::Row < ApplicationRecord
-  belongs_to :import
+  belongs_to :import, counter_cache: true
 
   validates :amount, numericality: true, allow_blank: true
   validates :currency, presence: true
 
-  validate :date_matches_user_format
+  validate :date_valid
   validate :required_columns
   validate :currency_is_valid
 
@@ -24,22 +24,54 @@ class Import::Row < ApplicationRecord
 
   def signed_amount
     if import.type == "TradeImport"
-      price.to_d * apply_signage_convention(qty.to_d)
+      price.to_d * apply_trade_signage_convention(qty.to_d)
     else
-      apply_signage_convention(amount.to_d)
+      apply_transaction_signage_convention(amount.to_d)
     end
   end
 
-  def sync_mappings
-    Import::CategoryMapping.sync(import) if import.column_keys.include?(:category)
-    Import::TagMapping.sync(import) if import.column_keys.include?(:tags)
-    Import::AccountMapping.sync(import) if import.column_keys.include?(:account)
-    Import::AccountTypeMapping.sync(import) if import.column_keys.include?(:entity_type)
+  def update_and_sync(params)
+    assign_attributes(params)
+    save!(validate: false)
+    import.sync_mappings
   end
 
   private
-    def apply_signage_convention(value)
+    # In the Sure system, positive quantities == "inflows"
+    def apply_trade_signage_convention(value)
       value * (import.signage_convention == "inflows_positive" ? 1 : -1)
+    end
+
+    # In the Sure system, positive amounts == "outflows", so we must reverse signage
+    def apply_transaction_signage_convention(value)
+      if import.amount_type_strategy == "signed_amount"
+        value * (import.signage_convention == "inflows_positive" ? -1 : 1)
+      elsif import.amount_type_strategy == "custom_column"
+        legacy_identifier = import.amount_type_inflow_value
+        selected_identifier =
+          if import.amount_type_identifier_value.present?
+            import.amount_type_identifier_value
+          else
+            legacy_identifier
+          end
+
+        inflow_treatment =
+          if import.amount_type_inflow_value.in?(%w[inflows_positive inflows_negative])
+            import.amount_type_inflow_value
+          elsif import.signage_convention.in?(%w[inflows_positive inflows_negative])
+            import.signage_convention
+          else
+            "inflows_positive"
+          end
+
+        if entity_type == selected_identifier
+          value * (inflow_treatment == "inflows_positive" ? -1 : 1)
+        else
+          value * (inflow_treatment == "inflows_positive" ? 1 : -1)
+        end
+      else
+        raise "Unknown amount type strategy for import: #{import.amount_type_strategy}"
+      end
     end
 
     def required_columns
@@ -48,13 +80,21 @@ class Import::Row < ApplicationRecord
       end
     end
 
-    def date_matches_user_format
+    def date_valid
       return if date.blank?
 
       parsed_date = Date.strptime(date, import.date_format) rescue nil
 
       if parsed_date.nil?
         errors.add(:date, "must exactly match the format: #{import.date_format}")
+        return
+      end
+
+      min_date = Entry.min_supported_date
+      max_date = Date.current
+
+      if parsed_date < min_date || parsed_date > max_date
+        errors.add(:date, "must be between #{min_date} and #{max_date}")
       end
     end
 

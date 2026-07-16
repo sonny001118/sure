@@ -1,12 +1,14 @@
 module TransactionsHelper
   def transaction_search_filters
     [
-      { key: "account_filter", icon: "layers" },
-      { key: "date_filter", icon: "calendar" },
-      { key: "type_filter", icon: "shapes" },
-      { key: "amount_filter", icon: "hash" },
-      { key: "category_filter", icon: "tag" },
-      { key: "merchant_filter", icon: "store" }
+      { key: "account_filter", label: t("transactions.search.filters.account"), icon: "layers" },
+      { key: "date_filter", label: t("transactions.search.filters.date"), icon: "calendar" },
+      { key: "type_filter", label: t("transactions.search.filters.type"), icon: "tag" },
+      { key: "status_filter", label: t("transactions.search.filters.status"), icon: "clock" },
+      { key: "amount_filter", label: t("transactions.search.filters.amount"), icon: "hash" },
+      { key: "category_filter", label: t("transactions.search.filters.category"), icon: "shapes" },
+      { key: "tag_filter", label: t("transactions.search.filters.tag"), icon: "tags" },
+      { key: "merchant_filter", label: t("transactions.search.filters.merchant"), icon: "store" }
     ]
   end
 
@@ -18,20 +20,60 @@ module TransactionsHelper
     transaction_search_filters[0]
   end
 
-  def transactions_path_without_param(param_key, param_value)
-    updated_params = request.query_parameters.deep_dup
+  # ---- Transaction extra details helpers ----
+  # Returns a structured hash describing extra details for a transaction.
+  # Input can be a Transaction or an Entry (responds_to :transaction).
+  # Structure:
+  #   {
+  #     kind: :simplefin | :raw,
+  #     simplefin: { payee:, description:, memo: },
+  #     provider_extras: [ { key:, value:, title: } ],
+  #     raw: String (pretty JSON or string)
+  #   }
+  def build_transaction_extra_details(obj)
+    tx = obj.respond_to?(:transaction) ? obj.transaction : obj
+    return nil unless tx.respond_to?(:extra) && tx.extra.present?
 
-    q_params = updated_params[:q] || {}
+    extra = tx.extra
 
-    current_value = q_params[param_key]
-    if current_value.is_a?(Array)
-      q_params[param_key] = current_value - [ param_value ]
+    if extra.is_a?(Hash) && extra["simplefin"].present?
+      sf = extra["simplefin"]
+      simple = {
+        payee: sf.is_a?(Hash) ? sf["payee"].presence : nil,
+        description: sf.is_a?(Hash) ? sf["description"].presence : nil,
+        memo: sf.is_a?(Hash) ? sf["memo"].presence : nil
+      }.compact
+
+      extras = []
+      if sf.is_a?(Hash) && sf["extra"].is_a?(Hash) && sf["extra"].present?
+        sf["extra"].each do |k, v|
+          display = (v.is_a?(Hash) || v.is_a?(Array)) ? v.to_json : v
+          extras << {
+            key: k.to_s.humanize,
+            value: display,
+            title: (v.is_a?(String) ? v : display.to_s)
+          }
+        end
+      end
+
+      {
+        kind: :simplefin,
+        simplefin: simple,
+        provider_extras: extras,
+        raw: nil
+      }
     else
-      q_params.delete(param_key)
+      pretty = begin
+        JSON.pretty_generate(extra)
+      rescue StandardError
+        extra.to_s
+      end
+      {
+        kind: :raw,
+        simplefin: {},
+        provider_extras: [],
+        raw: pretty
+      }
     end
-
-    updated_params[:q] = q_params
-
-    transactions_path(updated_params)
   end
 end
