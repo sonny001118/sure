@@ -1,11 +1,21 @@
-<%
-  header_title t(".title")
-%>
+<% header_title t(".title") %>
 
-<%= styled_form_with url: password_reset_path, class: "space-y-4" do |form| %>
-  <%= auth_messages form %>
+<% if params[:step] == "pending" %>
+  <p class="text-sm text-secondary text-center py-8"><%= t(".requested") %></p>
+<% else %>
+  <%= styled_form_with url: password_reset_path, class: "space-y-4" do |form| %>
+    <%= form.email_field :email, label: true, autofocus: false, autocomplete: "email", required: "required", placeholder: "you@example.com" %>
 
-  <%= form.email_field :email, label: true, autofocus: false, autocomplete: "email", required: "required", placeholder: "you@example.com" %>
-
-  <%= form.submit t(".submit") %>
+    <%= form.submit t(".submit") %>
+  <% end %>
 <% end %>
+
+<div class="mt-4">
+  <%= render DS::Link.new(
+    text: t(".back"),
+    href: new_session_path,
+    variant: :secondary,
+    full_width: true,
+    class: "bg-white hover:bg-gray-100"
+  ) %>
+</div>

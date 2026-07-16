@@ -1,12 +1,11 @@
 ---
 en:
-  transaction:
-    default_category:
-      auto_and_transport: Auto & Transport
-      entertainment: Entertainment
-      food_and_drink: Food & Drink
-      general_services: General Services
-      home_improvement: Home Improvement
-      income: Income
-      personal_care: Personal Care
-      rent_and_utilities: Rent & Utilities
+  activerecord:
+    errors:
+      models:
+        transaction:
+          attributes:
+            attachments:
+              too_many: "cannot exceed %{max} files per transaction"
+              too_large: "file %{index} is too large (maximum %{max_mb}MB)"
+              invalid_format: "file %{index} has unsupported format (%{file_format})"

@@ -1,62 +1,82 @@
 module ExchangeRate::Provided
   extend ActiveSupport::Concern
 
-  include Providable
-
   class_methods do
-    def provider_healthy?
-      exchange_rates_provider.present? && exchange_rates_provider.healthy?
+    def provider
+      provider = ENV["EXCHANGE_RATE_PROVIDER"].presence || Setting.exchange_rate_provider
+      registry = Provider::Registry.for_concept(:exchange_rates)
+      registry.get_provider(provider.to_sym)
     end
 
-    private
+    # Maximum number of days to look back for a cached rate before calling the provider.
+    NEAREST_RATE_LOOKBACK_DAYS = 5
 
-      def fetch_rates_from_provider(from:, to:, start_date:, end_date: Date.current, cache: false)
-        return [] unless exchange_rates_provider.present?
+    def find_or_fetch_rate(from:, to:, date: Date.current, cache: true)
+      rate = find_by(from_currency: from, to_currency: to, date: date)
+      return rate if rate.present?
 
-        response = exchange_rates_provider.fetch_exchange_rates \
-          from: from,
-          to: to,
-          start_date: start_date,
-          end_date: end_date
+      # Reuse the nearest recently-cached rate before hitting the provider.
+      # Providers like Yahoo Finance return the most recent trading-day rate
+      # (e.g. Friday for a Saturday request) and save it under that date, so
+      # subsequent requests for the weekend date always miss the exact lookup
+      # and trigger redundant API calls.
+      nearest = where(from_currency: from, to_currency: to)
+                  .where(date: (date - NEAREST_RATE_LOOKBACK_DAYS)..date)
+                  .order(date: :desc)
+                  .first
+      return nearest if nearest.present?
 
-        if response.success?
-          response.rates.map do |exchange_rate|
-            rate = ExchangeRate.new \
-              from_currency: from,
-              to_currency: to,
-              date: exchange_rate.dig(:date).to_date,
-              rate: exchange_rate.dig(:rate)
+      return nil unless provider.present? # No provider configured (some self-hosted apps)
 
-            rate.save! if cache
-            rate
-          rescue ActiveRecord::RecordNotUnique
-            next
-          end
-        else
-          []
-        end
+      response = provider.fetch_exchange_rate(from: from, to: to, date: date)
+
+      return nil unless response.success? # Provider error
+
+      rate = response.data
+      begin
+        ExchangeRate.find_or_create_by!(
+          from_currency: rate.from,
+          to_currency: rate.to,
+          date: rate.date
+        ) do |exchange_rate|
+          exchange_rate.rate = rate.rate
+        end if cache
+      rescue ActiveRecord::RecordNotUnique
+        # Race condition: another process inserted between our SELECT and INSERT
+        # Retry by finding the existing record
+        ExchangeRate.find_by!(
+          from_currency: rate.from,
+          to_currency: rate.to,
+          date: rate.date
+        ) if cache
+      end
+      rate
+    end
+
+    # Batch-fetches exchange rates for multiple source currencies.
+    # Returns a hash mapping each currency to its numeric rate, defaulting to 1 when unavailable.
+    def rates_for(currencies, to:, date: Date.current)
+      currencies.uniq.each_with_object({}) do |currency, map|
+        rate = find_or_fetch_rate(from: currency, to: to, date: date)
+        map[currency] = rate&.rate || 1
+      end
+    end
+
+    # @return [Integer] The number of exchange rates synced
+    def import_provider_rates(from:, to:, start_date:, end_date:, clear_cache: false)
+      unless provider.present?
+        Rails.logger.warn("No provider configured for ExchangeRate.import_provider_rates")
+        return 0
       end
 
-      def fetch_rate_from_provider(from:, to:, date:, cache: false)
-        return nil unless exchange_rates_provider.present?
-
-        response = exchange_rates_provider.fetch_exchange_rate \
-          from: from,
-          to: to,
-          date: date
-
-        if response.success?
-          rate = ExchangeRate.new \
-            from_currency: from,
-            to_currency: to,
-            rate: response.rate,
-            date: date
-
-          rate.save! if cache
-          rate
-        else
-          nil
-        end
-      end
+      ExchangeRate::Importer.new(
+        exchange_rate_provider: provider,
+        from: from,
+        to: to,
+        start_date: start_date,
+        end_date: end_date,
+        clear_cache: clear_cache
+      ).import_provider_rates
+    end
   end
 end

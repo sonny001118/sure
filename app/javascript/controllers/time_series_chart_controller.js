@@ -1,6 +1,7 @@
-import { Controller } from "@hotwired/stimulus"
-import tailwindColors from "@maybe/tailwindcolors"
-import * as d3 from "d3"
+import { Controller } from "@hotwired/stimulus";
+import * as d3 from "d3";
+
+const parseLocalDate = d3.timeParse("%Y-%m-%d");
 
 export default class extends Controller {
   static values = {
@@ -8,513 +9,574 @@ export default class extends Controller {
     strokeWidth: { type: Number, default: 2 },
     useLabels: { type: Boolean, default: true },
     useTooltip: { type: Boolean, default: true },
-    usePercentSign: Boolean
-  }
+  };
 
-  #d3SvgMemo = null
-  #d3GroupMemo = null
-  #d3Tooltip = null
-  #d3InitialContainerWidth = 0
-  #d3InitialContainerHeight = 0
-  #normalDataPoints = []
+  _d3SvgMemo = null;
+  _d3GroupMemo = null;
+  _d3Tooltip = null;
+  _d3InitialContainerWidth = 0;
+  _d3InitialContainerHeight = 0;
+  _normalDataPoints = [];
+  _resizeObserver = null;
 
   connect() {
-    this.#install()
-    document.addEventListener("turbo:load", this.#reinstall)
+    this._install();
+    document.addEventListener("turbo:load", this._reinstall);
+    this._setupResizeObserver();
   }
 
   disconnect() {
-    this.#teardown()
-    document.removeEventListener("turbo:load", this.#reinstall)
+    this._teardown();
+    document.removeEventListener("turbo:load", this._reinstall);
+    this._resizeObserver?.disconnect();
   }
 
+  _reinstall = () => {
+    this._teardown();
+    this._install();
+  };
 
-  #reinstall = () => {
-    this.#teardown()
-    this.#install()
+  _teardown() {
+    this._d3SvgMemo = null;
+    this._d3GroupMemo = null;
+    this._d3Tooltip = null;
+    this._normalDataPoints = [];
+
+    this._d3Container.selectAll("*").remove();
   }
 
-  #teardown() {
-    this.#d3SvgMemo = null
-    this.#d3GroupMemo = null
-    this.#d3Tooltip = null
-    this.#normalDataPoints = []
-
-    this.#d3Container.selectAll("*").remove()
+  _install() {
+    this._normalizeDataPoints();
+    this._rememberInitialContainerSize();
+    this._draw();
   }
 
-  #install() {
-    this.#normalizeDataPoints()
-    this.#rememberInitialContainerSize()
-    this.#draw()
+  _normalizeDataPoints() {
+    this._normalDataPoints = (this.dataValue.values || []).map((d) => ({
+      date: parseLocalDate(d.date),
+      date_formatted: d.date_formatted,
+      value: d.value,
+      trend: d.trend,
+    }));
   }
 
-
-  #normalizeDataPoints() {
-    this.#normalDataPoints = (this.dataValue.values || []).map((d) => ({
-      ...d,
-      date: new Date(d.date),
-      value: d.value.amount ? +d.value.amount : +d.value,
-      currency: d.value.currency
-    }))
+  _rememberInitialContainerSize() {
+    this._d3InitialContainerWidth = this._d3Container.node().clientWidth;
+    this._d3InitialContainerHeight = this._d3Container.node().clientHeight;
   }
 
+  _draw() {
+    // Guard against invalid dimensions (e.g., when container is collapsed or not yet rendered)
+    const minWidth = 50;
+    const minHeight = 50;
 
-  #rememberInitialContainerSize() {
-    this.#d3InitialContainerWidth = this.#d3Container.node().clientWidth
-    this.#d3InitialContainerHeight = this.#d3Container.node().clientHeight
-  }
+    if (
+      this._d3ContainerWidth < minWidth ||
+      this._d3ContainerHeight < minHeight
+    ) {
+      // Skip rendering if dimensions are invalid
+      return;
+    }
 
-
-  #draw() {
-    if (this.#normalDataPoints.length < 2) {
-      this.#drawEmpty()
+    if (this._normalDataPoints.length < 2) {
+      this._drawEmpty();
     } else {
-      this.#drawChart()
+      this._drawChart();
     }
   }
 
+  _drawEmpty() {
+    this._d3Svg.selectAll(".tick").remove();
+    this._d3Svg.selectAll(".domain").remove();
 
-  #drawEmpty() {
-    this.#d3Svg.selectAll(".tick").remove()
-    this.#d3Svg.selectAll(".domain").remove()
-
-    this.#drawDashedLineEmptyState()
-    this.#drawCenteredCircleEmptyState()
+    this._drawDashedLineEmptyState();
+    this._drawCenteredCircleEmptyState();
   }
 
-  #drawDashedLineEmptyState() {
-    this.#d3Svg
+  _drawDashedLineEmptyState() {
+    this._d3Svg
       .append("line")
-      .attr("x1", this.#d3InitialContainerWidth / 2)
+      .attr("x1", this._d3InitialContainerWidth / 2)
       .attr("y1", 0)
-      .attr("x2", this.#d3InitialContainerWidth / 2)
-      .attr("y2", this.#d3InitialContainerHeight)
-      .attr("stroke", tailwindColors.gray[300])
-      .attr("stroke-dasharray", "4, 4")
+      .attr("x2", this._d3InitialContainerWidth / 2)
+      .attr("y2", this._d3InitialContainerHeight)
+      .attr("stroke", "var(--color-gray-300)")
+      .attr("stroke-dasharray", "4, 4");
   }
 
-  #drawCenteredCircleEmptyState() {
-    this.#d3Svg
+  _drawCenteredCircleEmptyState() {
+    this._d3Svg
       .append("circle")
-      .attr("cx", this.#d3InitialContainerWidth / 2)
-      .attr("cy", this.#d3InitialContainerHeight / 2)
+      .attr("cx", this._d3InitialContainerWidth / 2)
+      .attr("cy", this._d3InitialContainerHeight / 2)
       .attr("r", 4)
-      .style("fill", tailwindColors.gray[400])
+      .attr("class", "fg-subdued")
+      .style("fill", "currentColor");
   }
 
-
-  #drawChart() {
-    this.#drawTrendline()
+  _drawChart() {
+    this._drawTrendline();
 
     if (this.useLabelsValue) {
-      this.#drawXAxisLabels()
-      this.#drawGradientBelowTrendline()
+      this._drawXAxisLabels();
+      this._drawGradientBelowTrendline();
     }
 
     if (this.useTooltipValue) {
-      this.#drawTooltip()
-      this.#trackMouseForShowingTooltip()
+      this._drawTooltip();
+      this._trackMouseForShowingTooltip();
     }
   }
 
-  #drawTrendline() {
-    this.#installTrendlineSplit()
+  _drawTrendline() {
+    this._installTrendlineSplit();
 
-    this.#d3Group
+    this._d3Group
       .append("path")
-      .datum(this.#normalDataPoints)
+      .datum(this._normalDataPoints)
       .attr("fill", "none")
       .attr("stroke", `url(#${this.element.id}-split-gradient)`)
-      .attr("d", this.#d3Line)
+      .attr("d", this._d3Line)
       .attr("stroke-linejoin", "round")
       .attr("stroke-linecap", "round")
-      .attr("stroke-width", this.strokeWidthValue)
+      .attr("stroke-width", this.strokeWidthValue);
   }
 
-  #installTrendlineSplit() {
-    const gradient = this.#d3Svg
+  _installTrendlineSplit() {
+    const gradient = this._d3Svg
       .append("defs")
       .append("linearGradient")
       .attr("id", `${this.element.id}-split-gradient`)
       .attr("gradientUnits", "userSpaceOnUse")
-      .attr("x1", this.#d3XScale.range()[0])
-      .attr("x2", this.#d3XScale.range()[1])
+      .attr("x1", this._d3XScale.range()[0])
+      .attr("x2", this._d3XScale.range()[1]);
 
-    gradient.append("stop")
+    // First stop - solid trend color
+    gradient
+      .append("stop")
       .attr("class", "start-color")
       .attr("offset", "0%")
-      .attr("stop-color", this.#trendColor)
+      .attr("stop-color", this.dataValue.trend.color);
 
-    gradient.append("stop")
-      .attr("class", "middle-color")
+    // Second stop - trend color right before split
+    gradient
+      .append("stop")
+      .attr("class", "split-before")
       .attr("offset", "100%")
-      .attr("stop-color", this.#trendColor)
+      .attr("stop-color", this.dataValue.trend.color);
 
-    gradient.append("stop")
+    // Third stop - gray color right after split
+    gradient
+      .append("stop")
+      .attr("class", "split-after")
+      .attr("offset", "100%")
+      .attr("stop-color", "var(--color-gray-400)");
+
+    // Fourth stop - solid gray to end
+    gradient
+      .append("stop")
       .attr("class", "end-color")
       .attr("offset", "100%")
-      .attr("stop-color", tailwindColors.gray[300])
+      .attr("stop-color", "var(--color-gray-400)");
   }
 
-  #setTrendlineSplitAt(percent) {
-    this.#d3Svg
-      .select(`#${this.element.id}-split-gradient`)
-      .select(".middle-color")
-      .attr("offset", `${percent * 100}%`)
+  _setTrendlineSplitAt(percent) {
+    const position = percent * 100;
 
-    this.#d3Svg
+    // Update both stops at the split point
+    this._d3Svg
       .select(`#${this.element.id}-split-gradient`)
-      .select(".end-color")
-      .attr("offset", `${percent * 100}%`)
+      .select(".split-before")
+      .attr("offset", `${position}%`);
 
-    this.#d3Svg
+    this._d3Svg
+      .select(`#${this.element.id}-split-gradient`)
+      .select(".split-after")
+      .attr("offset", `${position}%`);
+
+    this._d3Svg
       .select(`#${this.element.id}-trendline-gradient-rect`)
-      .attr("width", this.#d3ContainerWidth * percent)
+      .attr("width", this._d3ContainerWidth * percent);
   }
 
-  #drawXAxisLabels() {
+  _drawXAxisLabels() {
     // Add ticks
-    this.#d3Group
+    this._d3Group
       .append("g")
-      .attr("transform", `translate(0,${this.#d3ContainerHeight})`)
+      .attr("transform", `translate(0,${this._d3ContainerHeight})`)
       .call(
         d3
-          .axisBottom(this.#d3XScale)
-          .tickValues([ this.#normalDataPoints[0].date, this.#normalDataPoints[this.#normalDataPoints.length - 1].date ])
+          .axisBottom(this._d3XScale)
+          .tickValues([
+            this._normalDataPoints[0].date,
+            this._normalDataPoints[this._normalDataPoints.length - 1].date,
+          ])
           .tickSize(0)
-          .tickFormat(d3.timeFormat("%d %b %Y"))
+          .tickFormat(d3.timeFormat("%b %d, %Y")),
       )
       .select(".domain")
-      .remove()
+      .remove();
 
     // Style ticks
-    this.#d3Group.selectAll(".tick text")
-      .style("fill", tailwindColors.gray[500])
+    this._d3Group
+      .selectAll(".tick text")
+      .attr("class", "fg-gray")
       .style("font-size", "12px")
       .style("font-weight", "500")
       .attr("text-anchor", "middle")
       .attr("dx", (_d, i) => {
         // We know we only have 2 values
-        return i === 0 ? "5em" : "-5em"
+        return i === 0 ? "5em" : "-5em";
       })
-      .attr("dy", "0em")
+      .attr("dy", "0em");
   }
 
-  #drawGradientBelowTrendline() {
+  _drawGradientBelowTrendline() {
     // Define gradient
-    const gradient = this.#d3Group
+    const gradient = this._d3Group
       .append("defs")
       .append("linearGradient")
       .attr("id", `${this.element.id}-trendline-gradient`)
       .attr("gradientUnits", "userSpaceOnUse")
       .attr("x1", 0)
       .attr("x2", 0)
-      .attr("y1", this.#d3YScale(d3.max(this.#normalDataPoints, d => d.value)))
-      .attr("y2", this.#d3ContainerHeight)
+      .attr(
+        "y1",
+        this._d3YScale(d3.max(this._normalDataPoints, this._getDatumValue)),
+      )
+      .attr("y2", this._d3ContainerHeight);
 
     gradient
       .append("stop")
       .attr("offset", 0)
-      .attr("stop-color", this.#trendColor)
-      .attr("stop-opacity", 0.06)
+      .attr("stop-color", this._trendColor)
+      .attr("stop-opacity", 0.06);
 
     gradient
       .append("stop")
       .attr("offset", 0.5)
-      .attr("stop-color", this.#trendColor)
-      .attr("stop-opacity", 0)
+      .attr("stop-color", this._trendColor)
+      .attr("stop-opacity", 0);
 
     // Clip path makes gradient start at the trendline
-    this.#d3Group
+    this._d3Group
       .append("clipPath")
       .attr("id", `${this.element.id}-clip-below-trendline`)
       .append("path")
-      .datum(this.#normalDataPoints)
-      .attr("d", d3.area()
-        .x(d => this.#d3XScale(d.date))
-        .y0(this.#d3ContainerHeight)
-        .y1(d => this.#d3YScale(d.value))
-      )
+      .datum(this._normalDataPoints)
+      .attr(
+        "d",
+        d3
+          .area()
+          .x((d) => this._d3XScale(d.date))
+          .y0(this._d3ContainerHeight)
+          .y1((d) => this._d3YScale(this._getDatumValue(d))),
+      );
 
     // Apply the gradient + clip path
-    this.#d3Group
+    this._d3Group
       .append("rect")
       .attr("id", `${this.element.id}-trendline-gradient-rect`)
-      .attr("width", this.#d3ContainerWidth)
-      .attr("height", this.#d3ContainerHeight)
+      .attr("width", this._d3ContainerWidth)
+      .attr("height", this._d3ContainerHeight)
       .attr("clip-path", `url(#${this.element.id}-clip-below-trendline)`)
-      .style("fill", `url(#${this.element.id}-trendline-gradient)`)
+      .style("fill", `url(#${this.element.id}-trendline-gradient)`);
   }
 
-
-  #drawTooltip() {
-    this.#d3Tooltip = d3
+  _drawTooltip() {
+    this._d3Tooltip = d3
       .select(`#${this.element.id}`)
       .append("div")
-      .style("position", "absolute")
-      .style("padding", "8px")
-      .style("font", "14px Inter, sans-serif")
-      .style("background", tailwindColors.white)
-      .style("border", `1px solid ${tailwindColors["alpha-black"][100]}`)
-      .style("border-radius", "10px")
-      .style("pointer-events", "none")
-      .style("opacity", 0) // Starts as hidden
+      .attr(
+        "class",
+        "bg-container text-sm font-sans absolute p-2 border border-secondary rounded-lg pointer-events-none opacity-0 top-0",
+      );
   }
 
-  #trackMouseForShowingTooltip() {
-    const bisectDate = d3.bisector(d => d.date).left
+  _trackMouseForShowingTooltip() {
+    const bisectDate = d3.bisector((d) => d.date).left;
 
-    this.#d3Group
+    this._d3Group
       .append("rect")
-      .attr("width", this.#d3ContainerWidth)
-      .attr("height", this.#d3ContainerHeight)
+      .attr("class", "bg-container")
+      .attr("width", this._d3ContainerWidth)
+      .attr("height", this._d3ContainerHeight)
       .attr("fill", "none")
       .attr("pointer-events", "all")
       .on("mousemove", (event) => {
-        const estimatedTooltipWidth = 250
-        const pageWidth = document.body.clientWidth
-        const tooltipX = event.pageX + 10
-        const overflowX = tooltipX + estimatedTooltipWidth - pageWidth
-        const adjustedX = overflowX > 0 ? event.pageX - overflowX - 20 : tooltipX
+        const estimatedTooltipWidth = 250;
+        const pageWidth = document.body.clientWidth;
+        const tooltipX = event.pageX + 10;
+        const overflowX = tooltipX + estimatedTooltipWidth - pageWidth;
+        const adjustedX =
+          overflowX > 0 ? event.pageX - overflowX - 20 : tooltipX;
 
-        const [xPos] = d3.pointer(event)
-        const x0 = bisectDate(this.#normalDataPoints, this.#d3XScale.invert(xPos), 1)
-        const d0 = this.#normalDataPoints[x0 - 1]
-        const d1 = this.#normalDataPoints[x0]
-        const d = xPos - this.#d3XScale(d0.date) > this.#d3XScale(d1.date) - xPos ? d1 : d0
-        const xPercent = this.#d3XScale(d.date) / this.#d3ContainerWidth
+        const [xPos] = d3.pointer(event);
+        const x0 = bisectDate(
+          this._normalDataPoints,
+          this._d3XScale.invert(xPos),
+          1,
+        );
+        const d0 = this._normalDataPoints[x0 - 1];
+        const d1 = this._normalDataPoints[x0];
+        const d =
+          xPos - this._d3XScale(d0.date) > this._d3XScale(d1.date) - xPos
+            ? d1
+            : d0;
+        const xPercent = this._d3XScale(d.date) / this._d3ContainerWidth;
 
-        this.#setTrendlineSplitAt(xPercent)
+        this._setTrendlineSplitAt(xPercent);
 
         // Reset
-        this.#d3Group.selectAll(".data-point-circle").remove()
-        this.#d3Group.selectAll(".guideline").remove()
+        this._d3Group.selectAll(".data-point-circle").remove();
+        this._d3Group.selectAll(".guideline").remove();
 
         // Guideline
-        this.#d3Group
+        this._d3Group
           .append("line")
-          .attr("class", "guideline")
-          .attr("x1", this.#d3XScale(d.date))
+          .attr("class", "guideline fg-subdued")
+          .attr("x1", this._d3XScale(d.date))
           .attr("y1", 0)
-          .attr("x2", this.#d3XScale(d.date))
-          .attr("y2", this.#d3ContainerHeight)
-          .attr("stroke", tailwindColors.gray[300])
-          .attr("stroke-dasharray", "4, 4")
+          .attr("x2", this._d3XScale(d.date))
+          .attr("y2", this._d3ContainerHeight)
+          .attr("stroke", "currentColor")
+          .attr("stroke-dasharray", "4, 4");
 
         // Big circle
-        this.#d3Group
+        this._d3Group
           .append("circle")
           .attr("class", "data-point-circle")
-          .attr("cx", this.#d3XScale(d.date))
-          .attr("cy", this.#d3YScale(d.value))
-          .attr("r", 8)
-          .attr("fill", this.#trendColor)
+          .attr("cx", this._d3XScale(d.date))
+          .attr("cy", this._d3YScale(this._getDatumValue(d)))
+          .attr("r", 10)
+          .attr("fill", this._trendColor)
           .attr("fill-opacity", "0.1")
-          .attr("pointer-events", "none")
+          .attr("pointer-events", "none");
 
         // Small circle
-        this.#d3Group
+        this._d3Group
           .append("circle")
           .attr("class", "data-point-circle")
-          .attr("cx", this.#d3XScale(d.date))
-          .attr("cy", this.#d3YScale(d.value))
-          .attr("r", 3)
-          .attr("fill", this.#trendColor)
-          .attr("pointer-events", "none")
+          .attr("cx", this._d3XScale(d.date))
+          .attr("cy", this._d3YScale(this._getDatumValue(d)))
+          .attr("r", 5)
+          .attr("fill", this._trendColor)
+          .attr("pointer-events", "none");
 
         // Render tooltip
-        this.#d3Tooltip
-          .html(this.#tooltipTemplate(d))
+        this._d3Tooltip
+          .html(this._tooltipTemplate(d))
           .style("opacity", 1)
           .style("z-index", 999)
-          .style("left", adjustedX + "px")
-          .style("top", event.pageY - 10 + "px")
+          .style("left", `${adjustedX}px`)
+          .style("top", `${event.pageY - 10}px`);
       })
       .on("mouseout", (event) => {
-        const hoveringOnGuideline = event.toElement?.classList.contains("guideline")
+        const hoveringOnGuideline =
+          event.toElement?.classList.contains("guideline");
 
         if (!hoveringOnGuideline) {
-          this.#d3Group.selectAll(".guideline").remove()
-          this.#d3Group.selectAll(".data-point-circle").remove()
-          this.#d3Tooltip.style("opacity", 0)
-
-          this.#setTrendlineSplitAt(1)
+          this._d3Group.selectAll(".guideline").remove();
+          this._d3Group.selectAll(".data-point-circle").remove();
+          this._d3Tooltip.style("opacity", 0);
+          this._setTrendlineSplitAt(1);
         }
-      })
+      });
   }
 
-  #tooltipTemplate(datum) {
-    return(`
-      <div style="margin-bottom: 4px; color: ${tailwindColors.gray[500]};">
-        ${d3.timeFormat("%b %d, %Y")(datum.date)}
+  _tooltipTemplate(datum) {
+    return `
+      <div style="margin-bottom: 4px; color: var(--color-gray-500);">
+        ${datum.date_formatted}
       </div>
-
-      <div style="display: flex; align-items: center; gap: 16px;">
-        <div style="display: flex; align-items: center; gap: 8px;">
-          <svg width="10" height="10">
-            <circle
-              cx="5"
-              cy="5"
-              r="4"
-              stroke="${this.#tooltipTrendColor(datum)}"
-              fill="transparent"
-              stroke-width="1"></circle>
-          </svg>
-
-          ${this.#tooltipValue(datum)}${this.usePercentSignValue ? "%" : ""}
+      <div class="flex items-center gap-4">
+        <div class="flex items-center gap-2 text-primary">
+          <div class="flex items-center justify-center h-4 w-4">
+            ${this._getTrendIcon(datum)}
+          </div>
+          ${this._extractFormattedValue(datum.trend.current)}
         </div>
 
-        ${this.usePercentSignValue || datum.trend.value === 0 || datum.trend.value.amount === 0 ? `
-          <span style="width: 80px;"></span>
-        ` : `
-          <span style="color: ${this.#tooltipTrendColor(datum)};">
-            ${this.#tooltipChange(datum)} (${datum.trend.percent}%)
+        ${
+          datum.trend.value === 0
+            ? `<span class="w-20"></span>`
+            : `
+          <span style="color: ${datum.trend.color};">
+            ${this._extractFormattedValue(datum.trend.value)} (${datum.trend.percent_formatted})
           </span>
-        `}
+        `
+        }
       </div>
-    `)
+    `;
   }
 
-  #tooltipTrendColor(datum) {
-    return {
-      up: tailwindColors.success,
-      down: tailwindColors.error,
-      flat: tailwindColors.gray[500],
-    }[datum.trend.direction]
-  }
+  _getTrendIcon(datum) {
+    const isIncrease =
+      Number(datum.trend.previous.amount) < Number(datum.trend.current.amount);
+    const isDecrease =
+      Number(datum.trend.previous.amount) > Number(datum.trend.current.amount);
 
-  #tooltipValue(datum) {
-    if (datum.currency) {
-      return this.#currencyValue(datum)
-    } else {
-      return datum.value
+    if (isIncrease) {
+      return `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="${datum.trend.color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-up-right-icon lucide-arrow-up-right"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>`;
     }
-  }
 
-  #tooltipChange(datum) {
-    if (datum.currency) {
-      return this.#currencyChange(datum)
-    } else {
-      return this.#decimalChange(datum)
+    if (isDecrease) {
+      return `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="${datum.trend.color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-down-right-icon lucide-arrow-down-right"><path d="m7 7 10 10"/><path d="M17 7v10H7"/></svg>`;
     }
+
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="${datum.trend.color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-minus-icon lucide-minus"><path d="M5 12h14"/></svg>`;
   }
 
-  #currencyValue(datum) {
-    return Intl.NumberFormat(undefined, {
-      style: "currency",
-      currency: datum.currency,
-    }).format(datum.value)
-  }
+  _getDatumValue = (datum) => {
+    return this._extractNumericValue(datum.value);
+  };
 
-  #currencyChange(datum) {
-    return Intl.NumberFormat(undefined, {
-      style: "currency",
-      currency: datum.currency,
-      signDisplay: "always",
-    }).format(datum.trend.value.amount)
-  }
+  _extractNumericValue = (numeric) => {
+    if (typeof numeric === "object" && "amount" in numeric) {
+      return Number(numeric.amount);
+    }
+    return Number(numeric);
+  };
 
-  #decimalChange(datum) {
-    return Intl.NumberFormat(undefined, {
-      style: "decimal",
-      signDisplay: "always",
-    }).format(datum.trend.value)
-  }
+  _extractFormattedValue = (numeric) => {
+    if (typeof numeric === "object" && "formatted" in numeric) {
+      return numeric.formatted;
+    }
+    return numeric;
+  };
 
-
-  #createMainSvg() {
-    return this.#d3Container
+  _createMainSvg() {
+    return this._d3Container
       .append("svg")
-      .attr("width", this.#d3InitialContainerWidth)
-      .attr("height", this.#d3InitialContainerHeight)
-      .attr("viewBox", [ 0, 0, this.#d3InitialContainerWidth, this.#d3InitialContainerHeight ])
+      .attr("width", this._d3InitialContainerWidth)
+      .attr("height", this._d3InitialContainerHeight)
+      .attr("viewBox", [
+        0,
+        0,
+        this._d3InitialContainerWidth,
+        this._d3InitialContainerHeight,
+      ]);
   }
 
-  #createMainGroup() {
-    return this.#d3Svg
+  _createMainGroup() {
+    return this._d3Svg
       .append("g")
-      .attr("transform", `translate(${this.#margin.left},${this.#margin.top})`)
+      .attr("transform", `translate(${this._margin.left},${this._margin.top})`);
   }
 
-
-  get #d3Svg() {
-    if (this.#d3SvgMemo) {
-      return this.#d3SvgMemo
-    } else {
-      return this.#d3SvgMemo = this.#createMainSvg()
+  get _d3Svg() {
+    if (!this._d3SvgMemo) {
+      this._d3SvgMemo = this._createMainSvg();
     }
+    return this._d3SvgMemo;
   }
 
-  get #d3Group() {
-    if (this.#d3GroupMemo) {
-      return this.#d3GroupMemo
-    } else {
-      return this.#d3GroupMemo = this.#createMainGroup()
+  get _d3Group() {
+    if (!this._d3GroupMemo) {
+      this._d3GroupMemo = this._createMainGroup();
     }
+    return this._d3GroupMemo;
   }
 
-  get #margin() {
+  get _margin() {
     if (this.useLabelsValue) {
-      return { top: 20, right: 0, bottom: 30, left: 0 }
-    } else {
-      return { top: 0, right: 0, bottom: 0, left: 0 }
+      return { top: 20, right: 0, bottom: 10, left: 0 };
     }
+    return { top: 0, right: 0, bottom: 0, left: 0 };
   }
 
-  get #d3ContainerWidth() {
-    return this.#d3InitialContainerWidth - this.#margin.left - this.#margin.right
+  get _d3ContainerWidth() {
+    return (
+      this._d3InitialContainerWidth - this._margin.left - this._margin.right
+    );
   }
 
-  get #d3ContainerHeight() {
-    return this.#d3InitialContainerHeight - this.#margin.top - this.#margin.bottom
+  get _d3ContainerHeight() {
+    return (
+      this._d3InitialContainerHeight - this._margin.top - this._margin.bottom
+    );
   }
 
-  get #d3Container() {
-    return d3.select(this.element)
+  get _d3Container() {
+    return d3.select(this.element);
   }
 
-  get #trendColor() {
-    if (this.#trendDirection === "flat") {
-      return tailwindColors.gray[500]
-    } else if (this.#trendDirection === this.#favorableDirection) {
-      return tailwindColors.green[500]
-    } else {
-      return tailwindColors.error
-    }
+  get _trendColor() {
+    return this.dataValue.trend.color;
   }
 
-  get #trendDirection() {
-    return this.dataValue.trend.direction
-  }
-
-  get #favorableDirection() {
-    return this.dataValue.trend.favorable_direction
-  }
-
-  get #d3Line() {
+  get _d3Line() {
     return d3
       .line()
-      .x(d => this.#d3XScale(d.date))
-      .y(d => this.#d3YScale(d.value))
+      .x((d) => this._d3XScale(d.date))
+      .y((d) => this._d3YScale(this._getDatumValue(d)));
   }
 
-  get #d3XScale() {
+  get _d3XScale() {
     return d3
       .scaleTime()
-      .rangeRound([ 0, this.#d3ContainerWidth ])
-      .domain(d3.extent(this.#normalDataPoints, d => d.date))
+      .rangeRound([0, this._d3ContainerWidth])
+      .domain(d3.extent(this._normalDataPoints, (d) => d.date));
   }
 
-  get #d3YScale() {
-    const reductionPercent = this.useLabelsValue ? 0.15 : 0.05
-    const dataMin = d3.min(this.#normalDataPoints, d => d.value)
-    const dataMax = d3.max(this.#normalDataPoints, d => d.value)
-    const padding = (dataMax - dataMin) * reductionPercent
+  get _d3YScale() {
+    const dataMin = d3.min(this._normalDataPoints, this._getDatumValue);
+    const dataMax = d3.max(this._normalDataPoints, this._getDatumValue);
+
+    // Handle edge case where all values are the same
+    if (dataMin === dataMax) {
+      const padding = dataMax === 0 ? 100 : Math.abs(dataMax) * 0.5;
+      return d3
+        .scaleLinear()
+        .rangeRound([this._d3ContainerHeight, 0])
+        .domain([dataMin - padding, dataMax + padding]);
+    }
+
+    const dataRange = dataMax - dataMin;
+    const avgValue = (dataMax + dataMin) / 2;
+
+    // Calculate relative change as a percentage
+    const relativeChange = avgValue !== 0 ? dataRange / Math.abs(avgValue) : 1;
+
+    // Dynamic baseline calculation
+    let yMin;
+    let yMax;
+
+    // For small relative changes (< 10%), use a tighter scale
+    if (relativeChange < 0.1 && dataMin > 0) {
+      // Start axis at a percentage below the minimum, not at 0
+      const baselinePadding = dataRange * 2; // Show 2x the data range below min
+      yMin = Math.max(0, dataMin - baselinePadding);
+      yMax = dataMax + dataRange * 0.5; // Add 50% padding above
+    } else {
+      // For larger changes or when data crosses zero, use more context
+      // Always include 0 when data is negative or close to 0
+      if (dataMin < 0 || (dataMin >= 0 && dataMin < avgValue * 0.1)) {
+        yMin = Math.min(0, dataMin * 1.1);
+      } else {
+        // Otherwise use dynamic baseline
+        yMin = dataMin - dataRange * 0.3;
+      }
+      yMax = dataMax + dataRange * 0.1;
+    }
+
+    // Adjust padding for labels if needed
+    if (this.useLabelsValue) {
+      const extraPadding = (yMax - yMin) * 0.1;
+      yMin -= extraPadding;
+      yMax += extraPadding;
+    }
 
     return d3
       .scaleLinear()
-      .rangeRound([ this.#d3ContainerHeight, 0 ])
-      .domain([ dataMin - padding, dataMax + padding ])
+      .rangeRound([this._d3ContainerHeight, 0])
+      .domain([yMin, yMax]);
+  }
+
+  _setupResizeObserver() {
+    this._resizeObserver = new ResizeObserver(() => {
+      this._reinstall();
+    });
+    this._resizeObserver.observe(this.element);
   }
 }

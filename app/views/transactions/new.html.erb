@@ -1,3 +1,6 @@
-<%= modal_form_wrapper title: t(".new_transaction") do %>
-  <%= render "form", transaction: @transaction, entry: @entry %>
+<%= render DS::Dialog.new(scrollable: false) do |dialog| %>
+  <% dialog.with_header(title: "New transaction") %>
+  <% dialog.with_body do %>
+    <%= render "form", entry: @entry, categories: @categories %>
+  <% end %>
 <% end %>

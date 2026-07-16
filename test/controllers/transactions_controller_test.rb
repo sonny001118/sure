@@ -1,93 +1,82 @@
 require "test_helper"
 
 class TransactionsControllerTest < ActionDispatch::IntegrationTest
-  include Account::EntriesTestHelper
+  include EntryableResourceInterfaceTest, EntriesTestHelper
 
   setup do
     sign_in @user = users(:family_admin)
-    @transaction = account_entries(:transaction)
+    @entry = entries(:transaction)
   end
 
-  test "should get new" do
-    get new_transaction_url
-    assert_response :success
-  end
-
-  test "prefills account_id" do
-    get new_transaction_url(account_id: @transaction.account.id)
-    assert_response :success
-    assert_select "option[selected][value='#{@transaction.account.id}']"
-  end
-
-  test "should create transaction" do
-    account = @user.family.accounts.first
-    entry_params = {
-      account_id: account.id,
-      amount: 100.45,
-      currency: "USD",
-      date: Date.current,
-      name: "Test transaction",
-      entryable_type: "Account::Transaction",
-      entryable_attributes: { category_id: categories(:food_and_drink).id }
-    }
-
-    assert_difference [ "Account::Entry.count", "Account::Transaction.count" ], 1 do
-      post transactions_url, params: { account_entry: entry_params }
-    end
-
-    assert_equal entry_params[:amount].to_d, Account::Transaction.order(created_at: :desc).first.entry.amount
-    assert_equal "New transaction created successfully", flash[:notice]
-    assert_enqueued_with(job: AccountSyncJob)
-    assert_redirected_to account_url(account)
-  end
-
-  test "expenses are positive" do
-    assert_difference([ "Account::Transaction.count", "Account::Entry.count" ], 1) do
+  test "creates with transaction details" do
+    assert_difference [ "Entry.count", "Transaction.count" ], 1 do
       post transactions_url, params: {
-        account_entry: {
-          nature: "expense",
-          account_id: @transaction.account_id,
-          amount: @transaction.amount,
-          currency: @transaction.currency,
-          date: @transaction.date,
-          name: @transaction.name,
-          entryable_type: "Account::Transaction",
-          entryable_attributes: {}
+        entry: {
+          account_id: @entry.account_id,
+          name: "New transaction",
+          date: Date.current,
+          currency: "USD",
+          amount: 100,
+          nature: "inflow",
+          entryable_type: @entry.entryable_type,
+          entryable_attributes: {
+            tag_ids: [ Tag.first.id, Tag.second.id ],
+            category_id: Category.first.id,
+            merchant_id: Merchant.first.id
+          }
         }
       }
     end
 
-    created_entry = Account::Entry.order(created_at: :desc).first
+    created_entry = Entry.order(:created_at).last
 
-    assert_redirected_to account_url(@transaction.account)
-    assert created_entry.amount.positive?, "Amount should be positive"
+    assert_redirected_to account_url(created_entry.account)
+    assert_equal "Transaction created", flash[:notice]
+    assert_enqueued_with(job: SyncJob)
   end
 
-  test "incomes are negative" do
-    assert_difference("Account::Transaction.count") do
-      post transactions_url, params: {
-        account_entry: {
-          nature: "income",
-          account_id: @transaction.account_id,
-          amount: @transaction.amount,
-          currency: @transaction.currency,
-          date: @transaction.date,
-          name: @transaction.name,
-          entryable_type: "Account::Transaction",
-          entryable_attributes: { category_id: categories(:food_and_drink).id }
+  test "updates with transaction details" do
+    assert_no_difference [ "Entry.count", "Transaction.count" ] do
+      patch transaction_url(@entry), params: {
+        entry: {
+          name: "Updated name",
+          date: Date.current,
+          currency: "USD",
+          amount: 100,
+          nature: "inflow",
+          entryable_type: @entry.entryable_type,
+          notes: "test notes",
+          excluded: false,
+          entryable_attributes: {
+            id: @entry.entryable_id,
+            tag_ids: [ Tag.first.id, Tag.second.id ],
+            category_id: Category.first.id,
+            merchant_id: Merchant.first.id
+          }
         }
       }
     end
 
-    created_entry = Account::Entry.order(created_at: :desc).first
+    @entry.reload
 
-    assert_redirected_to account_url(@transaction.account)
-    assert created_entry.amount.negative?, "Amount should be negative"
+    assert_equal "Updated name", @entry.name
+    assert_equal Date.current, @entry.date
+    assert_equal "USD", @entry.currency
+    assert_equal -100, @entry.amount
+    assert_equal [ Tag.first.id, Tag.second.id ], @entry.entryable.tag_ids.sort
+    assert_equal Category.first.id, @entry.entryable.category_id
+    assert_equal Merchant.first.id, @entry.entryable.merchant_id
+    assert_equal "test notes", @entry.notes
+    assert_equal false, @entry.excluded
+
+    assert_equal "Transaction updated", flash[:notice]
+    assert_redirected_to account_url(@entry.account)
+    assert_enqueued_with(job: SyncJob)
   end
 
   test "transaction count represents filtered total" do
     family = families(:empty)
-    sign_in family.users.first
+    sign_in users(:empty)
     account = family.accounts.create! name: "Test", balance: 0, currency: "USD", accountable: Depository.new
 
     3.times do
@@ -96,7 +85,7 @@ class TransactionsControllerTest < ActionDispatch::IntegrationTest
 
     get transactions_url(per_page: 10)
 
-    assert_dom "#total-transactions", count: 1, text: family.entries.account_transactions.size.to_s
+    assert_dom "#total-transactions", count: 1, text: family.entries.transactions.size.to_s
 
     searchable_transaction = create_transaction(account: account, name: "Unique test name")
 
@@ -108,73 +97,267 @@ class TransactionsControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "can paginate" do
+  family = families(:empty)
+  sign_in users(:empty)
+
+  # Clean up any existing entries to ensure clean test
+  family.accounts.each { |account| account.entries.delete_all }
+
+  account = family.accounts.create! name: "Test", balance: 0, currency: "USD", accountable: Depository.new
+
+  # Create multiple transactions for pagination
+  25.times do |i|
+    create_transaction(
+      account: account,
+      name: "Transaction #{i + 1}",
+      amount: 100 + i,  # Different amounts to prevent transfer matching
+      date: Date.current - i.days  # Different dates
+    )
+  end
+
+  total_transactions = family.entries.transactions.count
+  assert_operator total_transactions, :>=, 20, "Should have at least 20 transactions for testing"
+
+  # Test page 1 - should show limited transactions
+  get transactions_url(page: 1, per_page: 10)
+  assert_response :success
+
+  page_1_count = css_select("turbo-frame[id^='entry_']").count
+  assert_equal 10, page_1_count, "Page 1 should respect per_page limit"
+
+  # Test page 2 - should show different transactions
+  get transactions_url(page: 2, per_page: 10)
+  assert_response :success
+
+  page_2_count = css_select("turbo-frame[id^='entry_']").count
+  assert_operator page_2_count, :>, 0, "Page 2 should show some transactions"
+  assert_operator page_2_count, :<=, 10, "Page 2 should not exceed per_page limit"
+
+  # Test Pagy overflow handling - should redirect or handle gracefully
+  get transactions_url(page: 9999999, per_page: 10)
+
+  # Either success (if Pagy shows last page) or redirect (if Pagy redirects)
+  assert_includes [ 200, 302 ], response.status, "Pagy should handle overflow gracefully"
+
+  if response.status == 302
+    follow_redirect!
+    assert_response :success
+  end
+
+  overflow_count = css_select("turbo-frame[id^='entry_']").count
+  assert_operator overflow_count, :>, 0, "Overflow should show some transactions"
+end
+
+  test "calls Transaction::Search totals method with correct search parameters" do
     family = families(:empty)
-    sign_in family.users.first
+    sign_in users(:empty)
     account = family.accounts.create! name: "Test", balance: 0, currency: "USD", accountable: Depository.new
 
-    11.times do
-      create_transaction(account: account)
-    end
+    create_transaction(account: account, amount: 100)
 
-    sorted_transactions = family.entries.account_transactions.reverse_chronological.to_a
+    search = Transaction::Search.new(family)
+    totals = OpenStruct.new(
+      count: 1,
+      expense_money: Money.new(10000, "USD"),
+      income_money: Money.new(0, "USD")
+    )
 
-    assert_equal 11, sorted_transactions.count
+    Transaction::Search.expects(:new).with(family, filters: {}).returns(search)
+    search.expects(:totals).once.returns(totals)
 
-    get transactions_url(page: 1, per_page: 10)
-
+    get transactions_url
     assert_response :success
-    sorted_transactions.first(10).each do |transaction|
-      assert_dom "#" + dom_id(transaction), count: 1
-    end
-
-    get transactions_url(page: 2, per_page: 10)
-
-    assert_dom "#" + dom_id(sorted_transactions.last), count: 1
-
-    get transactions_url(page: 9999999, per_page: 10) # out of range loads last page
-
-    assert_dom "#" + dom_id(sorted_transactions.last), count: 1
   end
 
-  test "can destroy many transactions at once" do
-    transactions = @user.family.entries.account_transactions
-    delete_count = transactions.size
+  test "calls Transaction::Search totals method with filtered search parameters" do
+    family = families(:empty)
+    sign_in users(:empty)
+    account = family.accounts.create! name: "Test", balance: 0, currency: "USD", accountable: Depository.new
+    category = family.categories.create! name: "Food", color: "#ff0000"
 
-    assert_difference([ "Account::Transaction.count", "Account::Entry.count" ], -delete_count) do
-      post bulk_delete_transactions_url, params: {
-        bulk_delete: {
-          entry_ids: transactions.pluck(:id)
-        }
-      }
-    end
+    create_transaction(account: account, amount: 100, category: category)
 
-    assert_redirected_to transactions_url
-    assert_equal "#{delete_count} transactions deleted", flash[:notice]
+    search = Transaction::Search.new(family, filters: { "categories" => [ "Food" ], "types" => [ "expense" ] })
+    totals = OpenStruct.new(
+      count: 1,
+      expense_money: Money.new(10000, "USD"),
+      income_money: Money.new(0, "USD")
+    )
+
+    Transaction::Search.expects(:new).with(family, filters: { "categories" => [ "Food" ], "types" => [ "expense" ] }).returns(search)
+    search.expects(:totals).once.returns(totals)
+
+    get transactions_url(q: { categories: [ "Food" ], types: [ "expense" ] })
+    assert_response :success
   end
 
-  test "can update many transactions at once" do
-    transactions = @user.family.entries.account_transactions
+  test "mark_as_recurring creates a manual recurring transaction" do
+    family = families(:empty)
+    sign_in users(:empty)
+    account = family.accounts.create! name: "Test", balance: 0, currency: "USD", accountable: Depository.new
+    merchant = family.merchants.create! name: "Test Merchant"
+    entry = create_transaction(account: account, amount: 100, merchant: merchant)
+    transaction = entry.entryable
 
-    assert_difference [ "Account::Entry.count", "Account::Transaction.count" ], 0 do
-      post bulk_update_transactions_url, params: {
-        bulk_update: {
-          entry_ids: transactions.map(&:id),
-          date: 1.day.ago.to_date,
-          category_id: Category.second.id,
-          merchant_id: Merchant.second.id,
-          notes: "Updated note"
-        }
-      }
+    assert_difference "family.recurring_transactions.count", 1 do
+      post mark_as_recurring_transaction_path(transaction)
     end
 
-    assert_redirected_to transactions_url
-    assert_equal "#{transactions.count} transactions updated", flash[:notice]
+    assert_redirected_to transactions_path
+    assert_equal "Transaction marked as recurring", flash[:notice]
 
-    transactions.reload.each do |transaction|
-      assert_equal 1.day.ago.to_date, transaction.date
-      assert_equal Category.second, transaction.account_transaction.category
-      assert_equal Merchant.second, transaction.account_transaction.merchant
-      assert_equal "Updated note", transaction.account_transaction.notes
+    recurring = family.recurring_transactions.last
+    assert_equal true, recurring.manual, "Expected recurring transaction to be manual"
+    assert_equal merchant.id, recurring.merchant_id
+    assert_equal entry.currency, recurring.currency
+    assert_equal entry.date.day, recurring.expected_day_of_month
+  end
+
+  test "mark_as_recurring shows alert if recurring transaction already exists" do
+    family = families(:empty)
+    sign_in users(:empty)
+    account = family.accounts.create! name: "Test", balance: 0, currency: "USD", accountable: Depository.new
+    merchant = family.merchants.create! name: "Test Merchant"
+    entry = create_transaction(account: account, amount: 100, merchant: merchant)
+    transaction = entry.entryable
+
+    # Create existing recurring transaction
+    family.recurring_transactions.create!(
+      merchant: merchant,
+      amount: entry.amount,
+      currency: entry.currency,
+      expected_day_of_month: entry.date.day,
+      last_occurrence_date: entry.date,
+      next_expected_date: 1.month.from_now,
+      status: "active",
+      manual: true,
+      occurrence_count: 1
+    )
+
+    assert_no_difference "RecurringTransaction.count" do
+      post mark_as_recurring_transaction_path(transaction)
     end
+
+    assert_redirected_to transactions_path
+    assert_equal "A manual recurring transaction already exists for this pattern", flash[:alert]
+  end
+
+  test "mark_as_recurring handles validation errors gracefully" do
+    family = families(:empty)
+    sign_in users(:empty)
+    account = family.accounts.create! name: "Test", balance: 0, currency: "USD", accountable: Depository.new
+    merchant = family.merchants.create! name: "Test Merchant"
+    entry = create_transaction(account: account, amount: 100, merchant: merchant)
+    transaction = entry.entryable
+
+    # Stub create_from_transaction to raise a validation error
+    RecurringTransaction.expects(:create_from_transaction).raises(
+      ActiveRecord::RecordInvalid.new(
+        RecurringTransaction.new.tap { |rt| rt.errors.add(:base, "Test validation error") }
+      )
+    )
+
+    assert_no_difference "RecurringTransaction.count" do
+      post mark_as_recurring_transaction_path(transaction)
+    end
+
+    assert_redirected_to transactions_path
+    assert_equal "Failed to create recurring transaction. Please check the transaction details and try again.", flash[:alert]
+  end
+
+  test "mark_as_recurring handles unexpected errors gracefully" do
+    family = families(:empty)
+    sign_in users(:empty)
+    account = family.accounts.create! name: "Test", balance: 0, currency: "USD", accountable: Depository.new
+    merchant = family.merchants.create! name: "Test Merchant"
+    entry = create_transaction(account: account, amount: 100, merchant: merchant)
+    transaction = entry.entryable
+
+    # Stub create_from_transaction to raise an unexpected error
+    RecurringTransaction.expects(:create_from_transaction).raises(StandardError.new("Unexpected error"))
+
+    assert_no_difference "RecurringTransaction.count" do
+      post mark_as_recurring_transaction_path(transaction)
+    end
+
+    assert_redirected_to transactions_path
+    assert_equal "An unexpected error occurred while creating the recurring transaction", flash[:alert]
+  end
+
+  test "unlock clears protection flags on user-modified entry" do
+    family = families(:empty)
+    sign_in users(:empty)
+    account = family.accounts.create! name: "Test", balance: 0, currency: "USD", accountable: Depository.new
+    entry = create_transaction(account: account, amount: 100)
+    transaction = entry.entryable
+
+    # Mark as protected with locked_attributes on both entry and entryable
+    entry.update!(user_modified: true, locked_attributes: { "date" => Time.current.iso8601 })
+    transaction.update!(locked_attributes: { "category_id" => Time.current.iso8601 })
+
+    assert entry.reload.protected_from_sync?
+
+    post unlock_transaction_path(transaction)
+
+    assert_redirected_to transactions_path
+    assert_equal "Entry unlocked. It may be updated on next sync.", flash[:notice]
+
+    entry.reload
+    assert_not entry.user_modified?
+    assert_empty entry.locked_attributes, "Entry locked_attributes should be cleared"
+    assert_empty entry.entryable.locked_attributes, "Transaction locked_attributes should be cleared"
+    assert_not entry.protected_from_sync?
+  end
+
+  test "new with duplicate_entry_id pre-fills form from source transaction" do
+    @entry.reload
+
+    get new_transaction_url(duplicate_entry_id: @entry.id)
+    assert_response :success
+    assert_select "input[name='entry[name]'][value=?]", @entry.name
+    assert_select "input[type='number'][name='entry[amount]']" do |elements|
+      assert_equal sprintf("%.2f", @entry.amount.abs), elements.first["value"]
+    end
+    assert_select "input[type='hidden'][name='entry[entryable_attributes][merchant_id]']"
+  end
+
+  test "new with invalid duplicate_entry_id renders empty form" do
+    get new_transaction_url(duplicate_entry_id: -1)
+    assert_response :success
+    assert_select "input[name='entry[name]']" do |elements|
+      assert_nil elements.first["value"]
+    end
+  end
+
+  test "new with duplicate_entry_id from another family does not prefill form" do
+    other_family = families(:empty)
+    other_account = other_family.accounts.create!(name: "Other", balance: 0, currency: "USD", accountable: Depository.new)
+    other_entry = create_transaction(account: other_account, name: "Should not leak", amount: 50)
+
+    get new_transaction_url(duplicate_entry_id: other_entry.id)
+    assert_response :success
+    assert_select "input[name='entry[name]']" do |elements|
+      assert_nil elements.first["value"]
+    end
+  end
+
+  test "unlock clears import_locked flag" do
+    family = families(:empty)
+    sign_in users(:empty)
+    account = family.accounts.create! name: "Test", balance: 0, currency: "USD", accountable: Depository.new
+    entry = create_transaction(account: account, amount: 100)
+    transaction = entry.entryable
+
+    # Mark as import locked
+    entry.update!(import_locked: true)
+
+    assert entry.reload.protected_from_sync?
+
+    post unlock_transaction_path(transaction)
+
+    assert_redirected_to transactions_path
+    entry.reload
+    assert_not entry.import_locked?
+    assert_not entry.protected_from_sync?
   end
 end

@@ -1,37 +1,89 @@
+<%# locals: (account:, return_to: nil) %>
+
+<% is_default = Current.user&.default_account_id == account.id %>
+
 <%= turbo_frame_tag dom_id(account) do %>
-  <div class="p-4 flex items-center justify-between gap-3 group/account">
+  <div class="relative p-4 flex items-center justify-between gap-3 group/account hover:bg-surface-hover">
     <div class="flex items-center gap-3">
-      <div class="w-8 h-8 flex items-center justify-center rounded-full text-xs font-medium <%= account.is_active ? "bg-blue-500/10 text-blue-500" : "bg-gray-500/10 text-gray-500" %>">
-        <%= account.name[0].upcase %>
-      </div>
+      <%= render "accounts/logo", account: account, size: "md" %>
 
       <div>
-        <%= link_to account.name, account, class: [(account.is_active ? "text-gray-900" : "text-gray-400"), "text-sm font-medium hover:underline"], data: { turbo_frame: "_top" } %>
-        <% if account.has_issues? %>
-          <div class="text-sm flex items-center gap-1 text-error">
-            <%= lucide_icon "alert-octagon", class: "shrink-0 w-4 h-4" %>
-            <%= tag.span t(".has_issues") %>
-            <%= link_to t(".troubleshoot"), issue_path(account.issues.first), class: "underline", data: { turbo_frame: :drawer } %>
+        <% if account.pending_deletion? %>
+          <p class="text-sm font-medium text-primary">
+            <span>
+              <%= account.name %>
+            </span>
+            <span class="text-red-500 animate-pulse">
+              (deletion in progress...)
+            </span>
+          </p>
+        <% else %>
+          <div class="flex items-center gap-1.5">
+            <%= link_to account.name, account, class: [(account.active? ? "text-primary" : "text-subdued"), "text-sm font-medium hover:underline"], data: { turbo_frame: "_top" } %>
+
+            <% if account.institution_name.present? %>
+              <span class="hidden sm:inline text-secondary">• <%= account.institution_name %></span>
+            <% end %>
           </div>
+          <% if account.long_subtype_label %>
+            <p class="text-sm text-secondary truncate"><%= account.long_subtype_label %></p>
+          <% end %>
+          <% if account.supports_default? && is_default %>
+            <p class="text-xs text-secondary opacity-50"><%= t("accounts.account.default_label") %></p>
+          <% end %>
+          <% if account.institution_name.present? %>
+            <p class="sm:hidden text-sm text-secondary truncate"><%= account.institution_name %></p>
+          <% end %>
         <% end %>
       </div>
-
-      <%= link_to edit_account_path(account), data: { turbo_frame: :modal }, class: "group-hover/account:flex hidden hover:opacity-80 items-center justify-center" do %>
-        <%= lucide_icon "pencil-line", class: "w-4 h-4 text-gray-500" %>
-      <% end %>
     </div>
-    <div class="flex items-center gap-8">
-      <p class="text-sm font-medium <%= account.is_active ? "text-gray-900" : "text-gray-400" %>">
-        <%= format_money account.balance_money %>
-      </p>
+    <div class="flex items-center gap-4">
+      <% if account.draft? %>
+        <!-- Balance hidden for draft accounts -->
+      <% elsif account.syncing? %>
+        <div class="w-16 h-6 bg-loader rounded-full animate-pulse"></div>
+      <% else %>
+        <p class="text-sm font-medium privacy-sensitive <%= account.active? ? "text-primary" : "text-subdued" %>">
+          <%= format_money account.balance_money %>
+        </p>
+      <% end %>
 
-      <%= form_with model: account,
-                    namespace: account.id,
-                    data: { controller: "auto-submit-form", turbo_frame: "_top" } do |form| %>
-        <div class="relative inline-block select-none">
-          <%= form.check_box :is_active, { class: "sr-only peer", data: { "auto-submit-form-target": "auto" } } %>
-          <%= form.label :is_active, "&nbsp;".html_safe, class: "maybe-switch" %>
-        </div>
+      <% if account.draft? %>
+        <%= render DS::Link.new(
+          text: "Complete setup",
+          href: edit_account_path(account, return_to: return_to),
+          variant: :outline,
+          frame: :modal
+        ) %>
+      <% elsif !account.pending_deletion? %>
+        <%= render DS::Menu.new(icon_vertical: true, mobile_fullwidth: false, max_width: "280px") do |menu| %>
+          <% menu.with_item(variant: "link", text: t("accounts.account.edit"), href: edit_account_path(account, return_to: return_to), icon: "pencil-line", data: { turbo_frame: :modal }) %>
+
+          <% if !account.linked? && %w[Depository CreditCard Investment Crypto].include?(account.accountable_type) %>
+            <% menu.with_item(variant: "link", text: t("accounts.account.link_provider"), href: select_provider_account_path(account), icon: "link", data: { turbo_frame: :modal }) %>
+          <% elsif account.linked? %>
+            <% menu.with_item(variant: "link", text: t("accounts.account.unlink_provider"), href: confirm_unlink_account_path(account), icon: "unlink", data: { turbo_frame: :modal }) %>
+          <% end %>
+
+          <% menu.with_item(variant: "divider") %>
+
+          <% if account.active? %>
+            <% menu.with_item(variant: "button", text: t("accounts.account.disable"), href: toggle_active_account_path(account), method: :patch, icon: "toggle-right", data: { turbo_frame: :_top }) %>
+          <% elsif account.disabled? %>
+            <% menu.with_item(variant: "button", text: t("accounts.account.enable"), href: toggle_active_account_path(account), method: :patch, icon: "toggle-left", data: { turbo_frame: :_top }) %>
+          <% end %>
+
+          <% if is_default %>
+            <% menu.with_item(variant: "button", text: t("accounts.account.remove_default"), href: remove_default_account_path(account), method: :patch, icon: "star-off", data: { turbo_frame: :_top }) %>
+          <% elsif account.eligible_for_transaction_default? %>
+            <% menu.with_item(variant: "button", text: t("accounts.account.set_default"), href: set_default_account_path(account), method: :patch, icon: "star", data: { turbo_frame: :_top }) %>
+          <% end %>
+
+          <% unless account.linked? %>
+            <% menu.with_item(variant: "divider") %>
+            <% menu.with_item(variant: "button", text: t("accounts.account.delete"), href: account_path(account), method: :delete, icon: "trash-2", confirm: CustomConfirm.for_resource_deletion("account", high_severity: true), data: { turbo_frame: :_top }) %>
+          <% end %>
+        <% end %>
       <% end %>
     </div>
   </div>

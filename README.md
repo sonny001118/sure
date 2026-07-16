@@ -1,127 +1,115 @@
-<img width="1440" alt="dashboard_mockup" src="https://github.com/maybe-finance/maybe/assets/35243/a7763d0e-a942-42db-bde7-eb8d28106917">
-<sup><i>(Note: The image above is a mockup of what we're working towards. We're rapidly approaching the functionality shown, but not all of the parts are ready just yet.)</i></sup>
+[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/we-promise/sure)
+[![View performance data on Skylight](https://badges.skylight.io/typical/s6PEZSKwcklL.svg)](https://oss.skylight.io/app/applications/s6PEZSKwcklL)
+[![Dosu](https://raw.githubusercontent.com/dosu-ai/assets/main/dosu-badge.svg)](https://app.dosu.dev/a72bdcfd-15f5-4edc-bd85-ea0daa6c3adc/ask)
 
-# Maybe: The OS for your personal finances
+<img width="1270" height="1140" alt="sure_shot" src="https://github.com/user-attachments/assets/9c6e03cc-3490-40ab-9a68-52e042c51293" />
+
+<p align="center">
+  <!-- Keep these links. Translations will automatically update with the README. -->
+  <a href="https://readme-i18n.com/de/we-promise/sure">Deutsch</a> | 
+  <a href="https://readme-i18n.com/es/we-promise/sure">Español</a> | 
+  <a href="https://readme-i18n.com/fr/we-promise/sure">Français</a> | 
+  <a href="https://readme-i18n.com/ja/we-promise/sure">日本語</a> | 
+  <a href="https://readme-i18n.com/ko/we-promise/sure">한국어</a> | 
+  <a href="https://readme-i18n.com/pt/we-promise/sure">Português</a> | 
+  <a href="https://readme-i18n.com/ru/we-promise/sure">Русский</a> | 
+  <a href="https://readme-i18n.com/zh/we-promise/sure">中文</a>
+</p>
+
+# Sure: The personal finance app for everyone
 
 <b>Get
-involved: [Discord](https://link.maybe.co/discord) • [Website](https://maybe.co) • [Issues](https://github.com/maybe-finance/maybe/issues)</b>
+involved: [Discord](https://discord.gg/36ZGBsxYEK) • [Website](https://sure.am) • [Issues](https://github.com/we-promise/sure/issues)</b>
 
-_If you're looking for the previous React codebase, you can find it
-at [maybe-finance/maybe-archive](https://github.com/maybe-finance/maybe-archive)._
+> [!IMPORTANT]
+> This repository is a community fork of the now-abandoned Maybe Finance project. <br />
+> Learn more in their [final release](https://github.com/maybe-finance/maybe/releases/tag/v0.6.0) doc.
 
 ## Backstory
 
-We spent the better part of 2021/2022 building a personal finance + wealth
-management app called, Maybe. Very full-featured, including an "Ask an Advisor"
-feature which connected users with an actual CFP/CFA to help them with their
-finances (all included in your subscription).
+The Maybe Finance team spent most of 2021–2022 building a full-featured personal finance and wealth management app. It even included an “Ask an Advisor” feature that connected users with a real CFP/CFA — all included with your subscription.
 
-The business end of things didn't work out, and so we shut things down mid-2023.
+The business end of things didn't work out, and so they stopped developing the app in mid-2023.
 
-We spent the better part of $1,000,000 building the app (employees +
-contractors, data providers/services, infrastructure, etc.).
+After spending nearly $1 million on development (employees, contractors, data providers, infra, etc.), the team open-sourced the app. Their goal was to let users self-host it for free — and eventually launch a hosted version for a small fee.
 
-We're now reviving the product as a fully open-source project. The goal is to
-let you run the app yourself, for free, and use it to manage your own finances
-and eventually offer a hosted version of the app for a small monthly fee.
+They actually did launch that hosted version … briefly.
 
-## Maybe Hosting
+That also didn’t work out — at least not as a sustainable B2C business — so now here we are: hosting a community-maintained fork to keep the codebase alive and see where this can go next.
 
-There are 3 primary ways to use the Maybe app:
+Join us!
 
-1. Managed (easiest) - _coming soon..._
-2. [One-click deploy](docs/hosting/one-click-deploy.md)
-3. [Self-host with Docker](docs/hosting/docker.md)
+## Hosting Sure
+
+Sure is a fully working personal finance app that can be [self hosted with Docker](docs/hosting/docker.md).
+
+## Forking and Attribution
+
+This repo is a community fork of the archived Maybe Finance repo.
+You’re free to fork it under the AGPLv3 license — but we’d love it if you stuck around and contributed here instead.
+
+To stay compliant and avoid trademark issues:
+
+- Be sure to include the original [AGPLv3 license](https://github.com/maybe-finance/maybe/blob/main/LICENSE) and clearly state in your README that your fork is based on Maybe Finance but is **not affiliated with or endorsed by** Maybe Finance Inc.
+- "Maybe" is a trademark of Maybe Finance Inc. and therefore, use of it is NOT allowed in forked repositories (or the logo)
+
+## Performance Issues
+
+With data-heavy apps, inevitably, there are performance issues. We've set up a public dashboard showing the problematic requests seen on the demo site, along with the stacktraces to help debug them.
+
+[https://www.skylight.io/app/applications/s6PEZSKwcklL/recent/6h/endpoints](https://oss.skylight.io/app/applications/s6PEZSKwcklL/recent/6h/endpoints)
+
+Any contributions that help improve performance are very much welcome.
 
 ## Local Development Setup
 
-**If you are trying to _self-host_ the Maybe app, stop here. You
-should [read this guide to get started](docs/hosting/docker.md).**
+**If you are trying to _self-host_ the app, [read this guide to get started](docs/hosting/docker.md).**
 
 The instructions below are for developers to get started with contributing to the app.
 
 ### Requirements
 
-- Ruby 3.3.4
-- PostgreSQL >9.3 (ideally, latest stable version)
+- See `.ruby-version` file for required Ruby version
+- PostgreSQL >9.3 (latest stable version recommended)
+- Redis > 5.4 (latest stable version recommended)
 
-After cloning the repo, the basic setup commands are:
-
+### Getting Started
 ```sh
-cd maybe
-cp .env.example .env
+cd sure
+cp .env.local.example .env.local
 bin/setup
 bin/dev
 
 # Optionally, load demo data
-rake demo_data:reset
+rake demo_data:default
 ```
 
-And visit http://localhost:3000 to see the app. You can use the following
-credentials to log in (generated by DB seed):
+Visit http://localhost:3000 to view the app.
 
-- Email: `user@maybe.local`
-- Password: `password`
+If you loaded the optional demo data, log in with these credentials:
+
+- Email: `user@example.com`
+- Password: `Password1!`
 
 For further instructions, see guides below.
 
-### Multi-currency support
-
-If you'd like multi-currency support, there are a few extra steps to follow.
-
-1. Sign up for an API key at [Synth](https://synthfinance.com). It's a Maybe
-   product and the free plan is sufficient for basic multi-currency support.
-2. Add your API key to your `.env` file.
-
 ### Setup Guides
 
-#### Dev Container (optional)
+- [Mac dev setup](https://github.com/we-promise/sure/wiki/Mac-Dev-Setup-Guide)
+- [Linux dev setup](https://github.com/we-promise/sure/wiki/Linux-Dev-Setup-Guide)
+- [Windows dev setup](https://github.com/we-promise/sure/wiki/Windows-Dev-Setup-Guide)
+- Dev containers - visit [this guide](https://code.visualstudio.com/docs/devcontainers/containers)
 
-This is 100% optional and meant for devs who don't want to worry about
-installing requirements manually for their platform. You can
-follow [this guide](https://code.visualstudio.com/docs/devcontainers/containers)
-to learn more about Dev Containers.
+### One-click
 
-If you run into `could not connect to server` errors, you may need to change
-your `.env`'s `DB_HOST` environment variable value to `db` to point to the
-Postgres container.
+[![Run on PikaPods](https://www.pikapods.com/static/run-button.svg)](https://www.pikapods.com/pods?run=sure)
 
-#### Mac
+[![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/deploy/T_draF?referralCode=CW_fPQ)
 
-Please visit
-our [Mac dev setup guide](https://github.com/maybe-finance/maybe/wiki/Mac-Dev-Setup-Guide).
 
-#### Linux
+## License and Trademarks
 
-Please visit
-our [Linux dev setup guide](https://github.com/maybe-finance/maybe/wiki/Linux-Dev-Setup-Guide).
-
-#### Windows
-
-Please visit
-our [Windows dev setup guide](https://github.com/maybe-finance/maybe/wiki/Windows-Dev-Setup-Guide).
-
-### Testing Emails
-
-In development, we use `letter_opener` to automatically open emails in your
-browser. When an email sends locally, a new browser tab will open with a
-preview.
-
-## Contributing
-
-Before contributing, you'll likely find it helpful
-to [understand context and general vision/direction](https://github.com/maybe-finance/maybe/wiki).
-
-Once you've done that, please visit
-our [contributing guide](https://github.com/maybe-finance/maybe/blob/main/CONTRIBUTING.md)
-to get started!
-
-## Repo Activity
-
-![Repo Activity](https://repobeats.axiom.co/api/embed/7866c9790deba0baf63ca1688b209130b306ea4e.svg "Repobeats analytics image")
-
-## Copyright & license
-
-Maybe is distributed under
-an [AGPLv3 license](https://github.com/maybe-finance/maybe/blob/main/LICENSE). "
-Maybe" is a trademark of Maybe Finance, Inc.
+Maybe and Sure are both distributed under
+an [AGPLv3 license](https://github.com/we-promise/sure/blob/main/LICENSE).
+- "Maybe" is a trademark of Maybe Finance, Inc.
+- "Sure" is not, and refers to this community fork.

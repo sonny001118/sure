@@ -23,11 +23,22 @@ class Money::Currency
     end
 
     def all
-      @all ||= YAML.load_file(CURRENCIES_FILE_PATH)
+      @all ||= YAML.safe_load(
+        File.read(CURRENCIES_FILE_PATH),
+        permitted_classes: [],
+        permitted_symbols: [],
+        aliases: true
+      )
     end
 
     def all_instances
       all.values.map { |currency_data| new(currency_data["iso_code"]) }
+    end
+
+    def as_options
+      all_instances.sort_by do |currency|
+        [ currency.priority, currency.name ]
+      end
     end
 
     def popular

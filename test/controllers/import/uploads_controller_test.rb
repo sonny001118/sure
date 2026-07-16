@@ -14,29 +14,32 @@ class Import::UploadsControllerTest < ActionDispatch::IntegrationTest
   test "uploads valid csv by copy and pasting" do
     patch import_upload_url(@import), params: {
       import: {
-        raw_file_str: file_fixture("imports/valid.csv").read
+        raw_file_str: file_fixture("imports/valid.csv").read,
+        col_sep: ","
       }
     }
 
-    assert_redirected_to import_configuration_url(@import)
+    assert_redirected_to import_configuration_url(@import, template_hint: true)
     assert_equal "CSV uploaded successfully.", flash[:notice]
   end
 
   test "uploads valid csv by file" do
     patch import_upload_url(@import), params: {
       import: {
-        csv_file: file_fixture_upload("imports/valid.csv")
+        import_file: file_fixture_upload("imports/valid.csv"),
+        col_sep: ","
       }
     }
 
-    assert_redirected_to import_configuration_url(@import)
+    assert_redirected_to import_configuration_url(@import, template_hint: true)
     assert_equal "CSV uploaded successfully.", flash[:notice]
   end
 
   test "invalid csv cannot be uploaded" do
     patch import_upload_url(@import), params: {
       import: {
-        csv_file: file_fixture_upload("imports/invalid.csv")
+        import_file: file_fixture_upload("imports/invalid.csv"),
+        col_sep: ","
       }
     }
 

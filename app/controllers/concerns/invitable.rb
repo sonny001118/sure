@@ -7,7 +7,12 @@ module Invitable
 
   private
     def invite_code_required?
-      self_hosted? ? Setting.require_invite_for_signup : ENV["REQUIRE_INVITE_CODE"] == "true"
+      return false if @invitation.present?
+      if self_hosted?
+        Setting.onboarding_state == "invite_only" && Setting.invite_only_default_family_id.blank?
+      else
+        ENV["REQUIRE_INVITE_CODE"] == "true"
+      end
     end
 
     def self_hosted?

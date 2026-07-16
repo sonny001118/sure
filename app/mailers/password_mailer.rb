@@ -1,5 +1,9 @@
 class PasswordMailer < ApplicationMailer
   def password_reset
-    mail to: params[:user].email
+    @user = params[:user]
+    @subject = t(".subject", product_name: product_name)
+    @cta = t(".cta")
+
+    mail to: @user.email, subject: @subject
   end
 end
